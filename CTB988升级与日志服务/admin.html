@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CTB988 & CC 统一自动升级与故障日志管理后台</title>
+  <style>
+    :root { --bg:#0f172a; --card:#1e293b; --line:#334155; --text:#f1f5f9; --muted:#94a3b8; --pri:#3b82f6; --ok:#22c55e; --warn:#f59e0b; --err:#ef4444; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: "Microsoft YaHei", system-ui, sans-serif; background:var(--bg); color:var(--text); }
+    .wrap { max-width: 1560px; margin: 0 auto; padding: 20px; }
+    .topbar { display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--line); padding-bottom:14px; margin-bottom:18px; }
+    .topbar h1 { font-size:20px; margin:0; }
+    .tabs { display:flex; gap:10px; margin-bottom:18px; }
+    .tab { padding:8px 16px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--text); cursor:pointer; font-size:14px; }
+    .tab.active { background:var(--pri); border-color:var(--pri); font-weight:700; }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; overflow-x:auto; }
+    .grid2 { display:grid; grid-template-columns: 340px 1fr; gap:16px; align-items:start; }
+    label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
+    input, select, textarea { width:100%; padding:8px 10px; border-radius:6px; border:1px solid var(--line); background:#0f172a; color:var(--text); font-size:13px; }
+    button { padding:8px 14px; border-radius:6px; border:none; background:var(--pri); color:#fff; cursor:pointer; font-size:13px; font-weight:600; white-space:nowrap; }
+    button.sec { background:#334155; }
+    button.warn { background:var(--warn); color:#111; }
+    button.ok { background:var(--ok); color:#111; }
+    table { width:100%; border-collapse:collapse; font-size:13px; }
+    th, td { padding:9px 10px; border-bottom:1px solid var(--line); text-align:left; vertical-align:middle; }
+    th { color:var(--muted); font-weight:600; white-space:nowrap; }
+    .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:700; white-space:nowrap; }
+    .nowrap { white-space:nowrap; }
+    .ops-row { display:flex; gap:6px; align-items:center; flex-wrap:nowrap; }
+    .ops-row button { padding:5px 10px; font-size:12px; }
+    .b-ok { background:rgba(34,197,94,.2); color:#4ade80; }
+    .b-warn { background:rgba(245,158,11,.2); color:#fbbf24; }
+    .b-err { background:rgba(239,68,68,.2); color:#f87171; }
+    .b-muted { background:rgba(148,163,184,.2); color:#cbd5e1; }
+    .login-box { max-width:360px; margin:120px auto; }
+    pre { background:#020617; border:1px solid var(--line); border-radius:8px; padding:12px; overflow:auto; max-height:460px; font-size:12px; line-height:1.5; white-space:pre-wrap; word-break:break-all; }
+    .row { display:flex; gap:10px; align-items:center; }
+    .msg { margin-top:10px; font-size:13px; color:#93c5fd; }
+    [hidden] { display:none !important; }
+  </style>
+</head>
+<body>
+  <div id="login-view" class="card login-box">
+    <h2 style="margin-top:0">CTB988 升级与日志后台</h2>
+    <label>管理员密码</label>
+    <input id="login-pwd" type="password" placeholder="默认: ctb988admin" onkeydown="if(event.key==='Enter')doLogin()">
+    <div style="margin-top:14px"><button style="width:100%" onclick="doLogin()">登录后台</button></div>
+    <div id="login-msg" class="msg"></div>
+  </div>
+
+  <div id="main-view" class="wrap" hidden>
+    <div class="topbar">
+      <h1>CTB988 & CC 自动升级推送 & 客户机故障日志中心</h1>
+      <div class="row">
+        <span id="refresh-status" style="font-size:12px;color:var(--muted)"></span>
+        <button id="btn-refresh-all" class="sec" onclick="refreshAll(true)">刷新数据</button>
+        <button class="sec" onclick="changeAdminPassword()">修改密码</button>
+        <button class="sec" onclick="doLogout()">退出登录</button>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <button class="tab active" onclick="switchTab('releases', this)">版本发布与强制推送</button>
+      <button class="tab" onclick="switchTab('logs', this)">客户机故障日志</button>
+      <button class="tab" onclick="switchTab('clients', this)">客户机版本监控</button>
+    </div>
+
+    <section id="tab-releases" class="grid2">
+      <div class="card">
+        <h3 style="margin-top:0">发布新补丁包</h3>
+        <label>目标通道</label>
+        <select id="pub-channel" onchange="renderTargetMachineChecks()"></select>
+        <label>新版本号（如 2026.11.30.1）</label>
+        <input id="pub-version" placeholder="2026.11.30.1">
+        <label>更新说明</label>
+        <textarea id="pub-notes" rows="2" placeholder="说明本次修复的问题，会显示在客户机升级弹窗里"></textarea>
+        <label>指定机器（可选，留空 = 全量推送该通道所有机器）</label>
+        <div id="pub-machine-checks" style="max-height:110px;overflow:auto;border:1px solid var(--line);border-radius:6px;padding:6px 8px;background:#0f172a;font-size:12px;margin-bottom:6px;color:var(--muted)">暂无该通道已上线机器，也可下方手动填机器 ID</div>
+        <input id="pub-machines" placeholder="手动填机器 ID（多台用逗号隔开，留空=全量）">
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-top:10px">
+          <input id="pub-force" type="checkbox" checked style="width:auto"> <span>强制升级（客户打开软件必须升级后才能使用）</span>
+        </label>
+        <label>选择补丁 ZIP 文件</label>
+        <input id="pub-file" type="file" accept=".zip">
+        <div style="margin-top:14px"><button style="width:100%" onclick="publishRelease()">上传并推送</button></div>
+        <div id="pub-msg" class="msg"></div>
+      </div>
+      <div class="card">
+        <h3 style="margin-top:0">版本发布记录</h3>
+        <table>
+          <thead><tr><th>通道</th><th>版本</th><th>范围</th><th>状态</th><th>强制</th><th>发布时间</th><th>操作</th></tr></thead>
+          <tbody id="releases-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="tab-logs" hidden>
+      <div class="card">
+        <div class="row" style="margin-bottom:12px">
+          <select id="log-filter-channel" style="width:220px" onchange="loadLogs()"><option value="">全部通道</option></select>
+          <input id="log-filter-q" placeholder="搜索机器名 / 备注 / 错误摘要..." style="width:280px" onkeydown="if(event.key==='Enter')loadLogs()">
+          <button onclick="loadLogs()">查询</button>
+        </div>
+        <table>
+          <thead><tr><th>ID</th><th>时间</th><th>通道 / 版本</th><th>客户 / 帐号</th><th>类型</th><th>错误摘要</th><th>操作</th></tr></thead>
+          <tbody id="logs-tbody"></tbody>
+        </table>
+      </div>
+      <div id="log-detail-card" class="card" hidden>
+        <div class="row" style="justify-content:space-between;margin-bottom:8px">
+          <h3 id="log-detail-title" style="margin:0">日志详情</h3>
+          <div class="row">
+            <a id="log-download-link" href="#" target="_blank"><button class="ok">下载 TXT</button></a>
+            <button class="sec" onclick="document.getElementById('log-detail-card').hidden=true">关闭</button>
+          </div>
+        </div>
+        <pre id="log-detail-pre"></pre>
+      </div>
+    </section>
+
+    <section id="tab-clients" hidden>
+      <div class="card">
+        <h3 style="margin-top:0">已上报/检测过更新的客户机</h3>
+        <table>
+          <thead><tr><th>通道</th><th>客户 / 备注</th><th>机器 ID</th><th>当前版本</th><th>IP 地址</th><th>最后活跃时间</th><th>操作</th></tr></thead>
+          <tbody id="clients-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+<script>
+let CHANNELS = [];
+let CLIENTS = [];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const SHORT_CHANNEL_NAMES = {
+  'ctb988-shared-admin': '1-管理台',
+  'ctb988-shared-2': '2-上传端',
+  'ctb988-shared-3': '3-共享端',
+};
+const chName = id => (SHORT_CHANNEL_NAMES[id] || CHANNELS.find(c => c.id === id)?.name || id);
+
+async function api(url, opts={}) {
+  const res = await fetch(url, { credentials:'same-origin', ...opts });
+  return res.json();
+}
+
+async function init() {
+  const me = await api('/api/admin/me');
+  CHANNELS = me.channels || [];
+  const pubSel = document.getElementById('pub-channel');
+  const logSel = document.getElementById('log-filter-channel');
+  pubSel.innerHTML = CHANNELS.map(c => `<option value="${esc(c.id)}">${esc(c.name)} (${esc(c.id)})</option>`).join('');
+  logSel.innerHTML = '<option value="">全部通道</option>' + CHANNELS.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+  if (me.authenticated) {
+    document.getElementById('login-view').hidden = true;
+    document.getElementById('main-view').hidden = false;
+    refreshAll();
+  }
+}
+
+async function doLogin() {
+  const password = document.getElementById('login-pwd').value;
+  const r = await api('/api/admin/login', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({password}) });
+  if (!r.ok) { document.getElementById('login-msg').textContent = r.error || '登录失败'; return; }
+  document.getElementById('login-view').hidden = true;
+  document.getElementById('main-view').hidden = false;
+  refreshAll();
+}
+
+async function doLogout() {
+  await api('/api/admin/logout', { method:'POST' });
+  location.reload();
+}
+
+async function changeAdminPassword() {
+  const p1 = prompt('请输入新的管理员密码（至少 6 位）：');
+  if (p1 === null) return;
+  if (p1.trim().length < 6) { alert('新密码至少需要 6 位！'); return; }
+  const p2 = prompt('请再次输入新密码确认：');
+  if (p2 === null) return;
+  if (p1.trim() !== p2.trim()) { alert('两次输入的密码不一致，未修改。'); return; }
+  const r = await api('/api/admin/password', {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({ newPassword: p1.trim() })
+  });
+  if (r && r.ok) {
+    alert('✔ 管理员密码已修改成功！下次登录请使用新密码。');
+  } else {
+    alert('✕ 修改失败：' + ((r && r.error) || '未知错误'));
+  }
+}
+
+function switchTab(name, btn) {
+  document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  ['releases','logs','clients'].forEach(t => document.getElementById('tab-'+t).hidden = (t !== name));
+}
+
+async function refreshAll(manual = false) {
+  const btn = document.getElementById('btn-refresh-all');
+  const tip = document.getElementById('refresh-status');
+  if (btn) { btn.disabled = true; btn.textContent = '刷新中...'; }
+  if (tip && manual) { tip.style.color = 'var(--muted)'; tip.textContent = '正在获取最新数据...'; }
+  try {
+    await Promise.all([loadReleases(), loadLogs(), loadClients()]);
+    if (tip) {
+      const now = new Date().toTimeString().slice(0, 8);
+      tip.style.color = 'var(--ok)';
+      tip.textContent = manual ? `✔ 已刷新 (${now})` : `更新于 ${now}`;
+    }
+  } catch (e) {
+    if (tip) {
+      tip.style.color = 'var(--err)';
+      tip.textContent = '✕ 刷新失败';
+    }
+    if (manual) alert('刷新失败：' + (e?.message || '请检查网络连接'));
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '刷新数据'; }
+  }
+}
+
+function shortClientLabel(c) {
+  const raw = String(c.client_label || '').trim();
+  if (raw) {
+    const m = raw.match(/客户\s*[:：]\s*([^/\s]+)/);
+    if (m) return '客户:' + m[1];
+    return raw;
+  }
+  return c.hostname || c.machine_id || '-';
+}
+
+function renderTargetMachineChecks() {
+  const ch = document.getElementById('pub-channel')?.value || '';
+  const box = document.getElementById('pub-machine-checks');
+  if (!box) return;
+  const list = CLIENTS.filter(c => c.channel === ch);
+  if (!list.length) {
+    box.innerHTML = '暂无该通道已上线机器，也可下方手动填机器 ID';
+    return;
+  }
+  box.innerHTML = list.map(c => `
+    <label style="display:flex;align-items:center;gap:6px;margin:3px 0;color:var(--text);cursor:pointer" title="${esc((c.hostname || '') + ' | ' + (c.machine_id || '') + ' (v' + (c.version || '') + ')')}">
+      <input type="checkbox" class="pub-m-chk" value="${esc(c.machine_id)}" style="width:auto">
+      <span>${esc(shortClientLabel(c))}</span>
+    </label>
+  `).join('');
+}
+
+async function loadReleases() {
+  const r = await api('/api/admin/releases');
+  if (!r.ok) return;
+  document.getElementById('releases-tbody').innerHTML = (r.releases || []).map(x => {
+    const targets = (x.target_machines || '').split(',').map(s => s.trim()).filter(Boolean);
+    const scopeHtml = targets.length
+      ? `<span class="badge b-warn" title="${esc(targets.join(', '))}">指定 ${targets.length} 台</span>`
+      : `<span class="badge b-ok">全量</span>`;
+    return `
+    <tr>
+      <td class="nowrap">${esc(chName(x.channel))}</td>
+      <td class="nowrap" title="${esc(x.notes)}"><b>${esc(x.version)}</b><div style="font-size:11px;color:#94a3b8">${x.file_count}文件 / ${(x.size/1024).toFixed(1)}KB</div></td>
+      <td class="nowrap">${scopeHtml}</td>
+      <td class="nowrap">${x.active ? '<span class="badge b-ok">生效中</span>' : '<span class="badge b-muted">已停用</span>'}</td>
+      <td class="nowrap">${x.force ? '<span class="badge b-warn">强制</span>' : '<span class="badge b-muted">可选</span>'}</td>
+      <td class="nowrap">${esc(x.published_at)}</td>
+      <td class="nowrap">
+        <div class="ops-row">
+          ${targets.length ? `<button class="ok" onclick="promoteRel(${x.id})">转全量</button>` : ''}
+          ${x.active ? `<button class="sec" onclick="deactivateRel(${x.id})">停用</button>` : `<button class="sec" onclick="activateRel(${x.id}, true)">启用</button>`}
+          <button class="sec" onclick="toggleForce(${x.id}, ${x.force ? 'false' : 'true'})">${x.force ? '改可选' : '改强制'}</button>
+        </div>
+      </td>
+    </tr>
+  `;
+  }).join('') || '<tr><td colspan="7" style="color:#94a3b8">暂无发布记录</td></tr>';
+}
+
+async function publishRelease() {
+  const msg = document.getElementById('pub-msg');
+  const file = document.getElementById('pub-file').files[0];
+  const channel = document.getElementById('pub-channel').value;
+  const version = document.getElementById('pub-version').value.trim();
+  const notes = document.getElementById('pub-notes').value.trim();
+  const force = document.getElementById('pub-force').checked;
+  const checkedMachines = Array.from(document.querySelectorAll('.pub-m-chk:checked')).map(el => el.value);
+  const typedMachines = document.getElementById('pub-machines').value.trim().split(/[\s,;，；]+/).filter(Boolean);
+  const targetMachines = [...new Set([...checkedMachines, ...typedMachines])].join(',');
+  if (!version || !file) { msg.textContent = '请填写版本号并选择补丁 ZIP 文件'; return; }
+  msg.textContent = '正在读取并上传...';
+  const buf = await file.arrayBuffer();
+  let binary = '';
+  const bytes = new Uint8Array(buf);
+  for (let i = 0; i < bytes.length; i += 8192) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  }
+  const zipBase64 = btoa(binary);
+  const r = await api('/api/admin/releases/publish', {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({ channel, version, notes, force, targetMachines, zipBase64 })
+  });
+  if (!r.ok) { msg.textContent = '发布失败：' + (r.error || '未知错误'); return; }
+  const scopeText = (r.targetMachines && r.targetMachines.length) ? `指定 ${r.targetMachines.length} 台机器` : '全量推送';
+  msg.textContent = `发布成功（${scopeText}）！${channel} v${version} (${r.fileCount} 个文件)`;
+  document.getElementById('pub-file').value = '';
+  document.getElementById('pub-machines').value = '';
+  loadReleases();
+}
+
+async function activateRel(id, activate) {
+  await api('/api/admin/releases/activate', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({id, activate}) });
+  loadReleases();
+}
+async function deactivateRel(id) {
+  await api('/api/admin/releases/activate', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({id, deactivate: true}) });
+  loadReleases();
+}
+async function promoteRel(id) {
+  if (!confirm('确认将该指定版本转为全量推送（该通道所有客户机都将升级到此版本）？')) return;
+  await api('/api/admin/releases/activate', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({id, promoteAll: true}) });
+  loadReleases();
+}
+async function toggleForce(id, force) {
+  await api('/api/admin/releases/activate', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({id, force}) });
+  loadReleases();
+}
+
+async function loadLogs() {
+  const ch = document.getElementById('log-filter-channel').value;
+  const q = document.getElementById('log-filter-q').value.trim();
+  const r = await api(`/api/admin/logs?channel=${encodeURIComponent(ch)}&q=${encodeURIComponent(q)}`);
+  if (!r.ok) return;
+  document.getElementById('logs-tbody').innerHTML = (r.logs || []).map(x => `
+    <tr>
+      <td>#${x.id}</td>
+      <td>${esc(x.created_at)}</td>
+      <td>${esc(chName(x.channel))}<div style="font-size:11px;color:#94a3b8">v${esc(x.version)}</div></td>
+      <td class="nowrap" title="${esc((x.hostname || '') + (x.ip ? ' | ' + x.ip : ''))}">${esc(x.client_label || x.hostname || '-')}</td>
+      <td><span class="badge ${(x.event_type==='manual'||x.event_type==='remote_pull')?'b-ok':'b-err'}">${esc(x.event_type)}</span></td>
+      <td>${esc(x.summary)}</td>
+      <td><button class="sec" onclick="viewLog(${x.id})">查看</button></td>
+    </tr>
+  `).join('') || '<tr><td colspan="7" style="color:#94a3b8">暂无故障日志</td></tr>';
+}
+
+async function viewLog(id) {
+  const r = await api(`/api/admin/logs/${id}`);
+  if (!r.ok) return;
+  const d = r.detail;
+  document.getElementById('log-detail-title').textContent = `日志 #${id} - ${d.hostname} (${d.channel} v${d.version})`;
+  document.getElementById('log-download-link').href = `/api/admin/logs/${id}/download`;
+  const parts = [`摘要: ${d.summary}\n时间: ${d.createdAt}  IP: ${d.ip}  事件: ${d.eventType}\n`];
+  for (const item of (d.logs || [])) {
+    parts.push(`\n===== ${item.name} =====\n${item.content}`);
+  }
+  document.getElementById('log-detail-pre').textContent = parts.join('\n');
+  document.getElementById('log-detail-card').hidden = false;
+}
+
+async function loadClients() {
+  const r = await api('/api/admin/clients');
+  if (!r.ok) return;
+  CLIENTS = r.clients || [];
+  renderTargetMachineChecks();
+  document.getElementById('clients-tbody').innerHTML = CLIENTS.map(x => `
+    <tr>
+      <td>${esc(chName(x.channel))}</td>
+      <td class="nowrap" title="${esc(x.hostname || '')}">${x.client_label ? `<span class="badge b-ok">${esc(x.client_label)}</span>` : '<span style="color:#94a3b8">未备注</span>'}</td>
+      <td style="font-family:monospace;font-size:12px">${esc(x.machine_id)}</td>
+      <td><span class="badge b-ok">v${esc(x.version)}</span></td>
+      <td>${esc(x.ip)}</td>
+      <td>${esc(x.last_seen)}</td>
+      <td class="nowrap">
+        <div class="ops-row">
+          <button class="ok" onclick="pullClientLog('${esc(x.machine_id)}','${esc(x.channel)}',this)">拉取日志</button>
+          <button class="sec" onclick="editClientLabel('${esc(x.machine_id)}','${esc(x.channel)}','${esc(x.client_label || '')}')">改备注</button>
+        </div>
+      </td>
+    </tr>
+  `).join('') || '<tr><td colspan="7" style="color:#94a3b8">暂无客户机记录</td></tr>';
+}
+
+async function pullClientLog(machineId, channel, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = '已下发...'; }
+  try {
+    const r = await api('/api/admin/clients/pull-log', {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({ machineId, channel })
+    });
+    if (!r || !r.ok) {
+      alert('下发失败：' + ((r && r.error) || '未知错误'));
+      if (btn) { btn.disabled = false; btn.textContent = '拉取日志'; }
+      return;
+    }
+    if (btn) btn.textContent = '等待上报(20秒)...';
+    setTimeout(async () => {
+      await loadLogs();
+      if (btn) { btn.disabled = false; btn.textContent = '拉取日志'; }
+    }, 22000);
+  } catch (e) {
+    alert('请求失败：' + (e?.message || '网络错误'));
+    if (btn) { btn.disabled = false; btn.textContent = '拉取日志'; }
+  }
+}
+
+async function editClientLabel(machineId, channel, oldLabel) {
+  const label = prompt('请输入这台客户机的备注名（例如：自己测试机 / 老王电脑）：', oldLabel);
+  if (label === null) return;
+  await api('/api/admin/clients/label', {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({ machineId, channel, label: label.trim() })
+  });
+  loadClients();
+}
+
+init();
+</script>
+</body>
+</html>
