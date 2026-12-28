@@ -1,0 +1,106 @@
+.sharing-targets{display:none!important}.sharing-client .settings-split-layout{grid-template-columns:minmax(320px,1fr) minmax(740px,2.2fr);gap:10px}.sharing-client #plan-mgmt-tbody .pill-badge,.sharing-client #settings-plans-mgmt-tbody .pill-badge,.sharing-client #demo-plan-table th:nth-child(3),.sharing-client #demo-plan-table td:nth-child(3){display:none!important}.sharing-client #demo-plan-table th:nth-child(1),.sharing-client #demo-plan-table td:nth-child(1){width:6%!important}.sharing-client #demo-plan-table th:nth-child(2),.sharing-client #demo-plan-table td:nth-child(2){width:13%!important}.sharing-client #demo-plan-table th.col-member,.sharing-client #demo-plan-table td.col-member{width:14%!important}.sharing-client #demo-plan-table th:nth-child(5),.sharing-client #demo-plan-table td:nth-child(5){width:15%!important}.sharing-client #demo-plan-table th.col-pl,.sharing-client #demo-plan-table td.col-pl{width:15%!important}.sharing-client #demo-plan-table th.col-status,.sharing-client #demo-plan-table td.col-status{width:13%!important}.sharing-client #demo-plan-table th.col-actions,.sharing-client #demo-plan-table td.col-actions{width:24%!important}.sharing-client .settings-right-card{order:1}.sharing-client .settings-right-card td,.sharing-client .settings-right-card th{padding:6px 6px}.sharing-client .settings-left-card{order:2;padding:0;overflow:hidden}.sharing-client .settings-left-card>.card-header-bar,.sharing-client .settings-left-card>.subaccount-inputs-grid,.sharing-client .settings-left-card>.table-scroll,.sharing-client .settings-left-card>div:not(.inline-plan-settings-host),.sharing-client #login-panel,.sharing-client #tab-login{display:none!important}.inline-plan-settings-host{display:flex;flex-direction:column;height:100%;min-height:0}.inline-plan-settings-host .modal-card{width:100%!important;max-width:none!important;min-width:0!important;max-height:100%!important;height:100%;box-shadow:none!important;border-radius:0!important;background:transparent}.inline-plan-settings-host .modal-header{display:flex!important;align-items:center;justify-content:space-between;padding:4px 12px!important;border-bottom:1px solid #e5e7eb;min-height:0}.inline-plan-settings-host .modal-header h2{font-size:13px!important;margin:0;line-height:1.2}.inline-plan-settings-host .modal-header .apple-btn{padding:2px 8px!important;font-size:11px!important;line-height:1.3}.inline-plan-settings-host .modal-body{padding:8px 10px;overflow-y:auto;flex:1 1 auto}.inline-plan-settings-host .modal-section-card{padding:8px 10px;margin-bottom:8px}.inline-plan-settings-host .major-events-grid{gap:8px}.inline-plan-settings-host .major-event-box{padding:8px}.inline-plan-settings-host .modal-footer{padding:8px 10px;border-top:1px solid #e5e7eb}
+.records{margin:0;background-color:#f2f2f2;font-family:"Microsoft YaHei UI","Microsoft YaHei","SimSun","NSimSun",Arial,Helvetica,sans-serif;font-size:12px;line-height:18px;color:#1a1a1a;padding:0}
+.ctb-records-toolbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:8px 14px;background:linear-gradient(180deg,#ffffff 0%,#e5e9f0 100%);border-bottom:1px solid #bfc8d6}
+.ctb-records-toolbar h1{margin:0;font-size:18px;color:#195393;font-weight:bold}
+.ctb-records-toolbar #status{margin:0;font-size:12px;color:#334e68}
+.ctb-records-actions{display:flex;align-items:center;gap:10px}
+.ctb-records-actions input{padding:5px 8px;border:1px solid #b8cbe2;border-radius:4px;font-size:12px}
+#record-controls{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0}
+#record-controls form{display:flex;align-items:end;gap:8px;padding:4px 8px;border:1px solid #d5dfeb;background:white;border-radius:4px}
+#record-controls label{display:grid;gap:2px;font-size:12px}
+#record-controls input,#record-controls select{margin:0;padding:4px 6px;max-width:200px}
+#record-controls button,.ctb-records-actions button{padding:5px 10px;cursor:pointer;border:1px solid #7b0c26;border-radius:3px;background:linear-gradient(180deg,#b81d38 0%,#7b0c26 100%);color:#fff;font-size:12px}
+.records table{border-collapse:collapse;background:white;margin:0 auto;width:100%;font-size:12px;text-align:center}
+.records th,.records td{padding:2px 4px;border-bottom:1px solid #cccccc;text-align:center}
+.records th{background:#cacaca;color:#2a2a2a;border-right:1px solid #b2b2b2;border-bottom:1px solid #b2b2b2}
+
+/* CTB988 原版 history.jsp 样式（themeA_master / themeA_txn） */
+#wrapper,#wrapper_HKmode{background-color:#f2f2f2;padding-bottom:14px}
+#outer{background:linear-gradient(180deg,#e8eef5 0%,#cfd8e3 100%);height:52px;width:100%;border-bottom:2px solid #9ab0c7}
+#header{height:52px;width:100%;display:flex;align-items:center}
+#header h1{margin:0 0 0 18px;padding:0;font-size:18px;height:52px;line-height:52px;color:#195393;font-weight:bold}
+#txn_window{width:1010px;margin:0 auto}
+#alltxn_listbox{width:1000px;margin:8px auto 5px auto}
+#alltxn_listbox #race_select_box{background:linear-gradient(180deg,#f7f7f7 0%,#dfdfdf 100%);border:1px solid #c5c5c5;margin:1px;padding:6px 10px;display:flex;align-items:center;gap:14px}
+#alltxn_listbox #race_title{font-weight:bold;color:#195393;font-size:13px}
+#alltxn_listbox #race_type ul{margin:0;padding:0;list-style:none;display:flex;gap:8px}
+#alltxn_listbox #race_type ul li{background:#497052;border-radius:3px;padding:2px 10px}
+#alltxn_listbox #race_type ul li a{color:#fff;text-decoration:none;font-weight:bold}
+.Txn_titleline{background:linear-gradient(90deg,#1f4e78 0%,#2d6da3 65%,#3b7db5 100%);width:1000px;margin:10px auto 8px auto;padding:4px 0;border-radius:3px}
+#settled_txn.Txn_titleline{background:linear-gradient(90deg,#6e1820 0%,#8f2430 65%,#a6323e 100%)}
+.title_box{margin-left:14px;display:flex;align-items:center;flex-wrap:wrap;min-height:28px}
+.box_c{background:#e9f3fb;color:#215e81;padding:2px 12px;border-radius:3px;display:flex;align-items:center;gap:8px}
+#settled_txn .box_c{background:#fcebed;color:#731a1e}
+.box_c h3{margin:0;padding:0;font-size:15px}
+.box_c p{font-size:11px;margin:0;padding:0;font-weight:bold}
+.qlink{color:#f0f0d7;margin:0 12px;flex:1}
+.qlink a{color:#f0f0d7;text-decoration:none;margin:0 5px;font-weight:bold}
+.qlink a:hover{text-decoration:underline}
+.Qlink_btn{color:#fff;margin-right:10px;border:1px solid #7b0c26;background:linear-gradient(180deg,#c62842 0%,#891027 100%);padding:1px 8px;border-radius:2px;cursor:pointer;font-size:12px}
+.txn_wrapper,.txn_wrapper_settled{border:2px solid #dedede;margin:0 auto 8px auto;background-color:#fff;font-family:"Microsoft YaHei UI","Microsoft YaHei","SimSun","NSimSun",Tahoma,Geneva,sans-serif;line-height:18px;width:980px}
+.txn_wrapper_settled{width:640px;margin-left:18px;padding-bottom:10px}
+.txn_wrapper_settled .Race_each{margin-top:-40px}
+.txn_wrapper_settled .lca_date{float:left;width:110px;text-align:right;margin-right:8px}
+.txn_wrapper_settled .overview_table{width:510px;float:right;margin-right:3px}
+.Theader{background:#6a7c9b;height:78px;z-index:10}
+#location_HK .Theader{background:linear-gradient(180deg,#598262 0%,#3c5e44 100%)}
+#location_SG .Theader{background:linear-gradient(180deg,#a35c5a 0%,#7d3634 100%)}
+#location_MY .Theader{background:linear-gradient(180deg,#557499 0%,#395373 100%)}
+#location_MC .Theader{background:linear-gradient(180deg,#3b848c 0%,#255e65 100%)}
+#location_SA .Theader{background:linear-gradient(180deg,#96834e 0%,#6e5e33 100%)}
+#location_UK .Theader,#location_EU .Theader{background:linear-gradient(180deg,#7e6799 0%,#594470 100%)}
+#location_AU .Theader{background:linear-gradient(180deg,#8c587f 0%,#633958 100%)}
+.txn_wrapper_settled .Theader{background:linear-gradient(180deg,#7f2329 0%,#591418 100%);height:45px}
+.Race_Top,.Race_below{margin-top:-70px;margin-left:5px;width:99%}
+.Race_below{margin-top:5px}
+.txn_wrapper .overview_table{float:right;width:780px}
+.race_infobox,.lca_date{float:left}
+.race_infobox{width:175px;text-align:right}
+.lca_tote{width:120px;float:left}
+.race_infobox h3{margin:0 0 5px 0;font-size:20px;color:#fff}
+.race_infobox .tote{background:#2d5738;padding:1px 6px;border-radius:2px;font-size:12px;color:#fff;text-align:center;margin-left:45px}
+.race_numbs{float:right;margin:0 3px;width:47px;height:35px;background-color:#497052;color:#cfe0d3;border-radius:2px}
+#location_SG .Race_Top .race_numbs{background-color:#8b3937}
+.Race_below .race_numbs{background-color:#adbfb1!important;color:#497052!important}
+.race_numbs dl{margin:0 0 0 4px;padding:0;display:flex;align-items:center;justify-content:space-between;padding-right:6px;height:35px}
+.race_numbs dl dt{margin:0;padding:0;font-size:11px}
+.race_numbs dd{font-size:22px;color:#fff;margin:0;font-weight:bold}
+.Race_below .race_numbs dd{color:#35573d!important}
+.race_infodetails{margin-left:4px;margin-top:8px;text-align:left;clear:both}
+.race_infodetails p{margin:0;padding:2px 0;text-align:center;font-weight:bold;color:#006505}
+.race_infodetails dl{margin:4px 0 0 5px}
+.race_infodetails dt{color:#444;font-size:12px;margin:2px 0}
+.lca_date h3{margin:0;font-size:13px;color:#fff}
+.lca_date p{margin:0;font-size:12px;color:#fff9d2;font-weight:bold}
+.clear{clear:both}
+.infobar{margin-top:2px;border-bottom:1px dotted #a6a6a6;padding:2px 8px}
+.E_H{float:right}
+.E_H p{margin:0;padding:0 6px;cursor:pointer;color:#195393;font-weight:bold}
+.E_H p:hover{color:#b10000;text-decoration:underline}
+.plus_blue{color:#004cb4;font-weight:bold}
+.minus_red{color:#b40000;font-weight:bold}
+.overview_table{background-color:#fff;padding:1px;border:1px solid #cecece}
+.max_report{border-collapse:collapse;margin:0 auto;width:100%;text-align:center}
+.max_report th{background-color:#cacaca;color:#2a2a2a;border-right:1px solid #b2b2b2;border-bottom:1px solid #b2b2b2;padding:2px 4px}
+.max_report td{border-bottom:1px solid #cccccc;padding:2px 4px}
+.row_bet{background-color:#c2e0f8}
+.row_eat{background-color:#faefd0}
+.row_livebet{background-color:#dbdbf8}
+.row_liveeat{background-color:#fdfecd}
+.row_scr{background-color:#ffd5d5}
+.total_wp{color:#601986;background-color:#fff;font-weight:bold}
+.title{background-color:#eeeeee;border-right:1px solid #cccccc;width:70px}
+.max_report .title td{border:none;text-align:left;padding:0 2px}
+.type{color:#555;font-weight:bold}
+.type_fc{background-color:#eeeeee;color:#e40096;font-weight:bold}
+.type_pft{background-color:#eeeeee;color:#6029ff;font-weight:bold}
+.VNU_SG{color:#000;background-color:#FFA6A6}
+.VNU_MY{color:#000;background-color:#9EC7F3}
+.VNU_HK{color:#000;background-color:#AAE99E}
+.VNU_AU{color:#000;background-color:#FDCEFC}
+.VNU_SA{color:#000;background-color:#FFD8B0}
+.VNU_MC{color:#000;background-color:#CCFFFF}
+.VNU_UK,.VNU_EU{color:#000;background-color:#CC77FF}
+.SG_div{color:#b00000;font-weight:bold}
+.HK_div{color:#067700;font-weight:bold}
+.MY_div{color:#004bb1;font-weight:bold}

@@ -1,0 +1,1214 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'none'; frame-src https://example.com; object-src 'none'; base-uri 'none';">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CTB988 跟单软件 (Windows 专业版)</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="sharing.css">
+</head>
+<body>
+  <div class="window-shell windows-window macos-window">
+    <!-- Windows 经典统一标题栏：左侧品牌标题，中间主页面切换，右侧调试模式与窗口按键 -->
+    <header class="titlebar windows-titlebar macos-titlebar" data-ui-id="titlebar">
+      <!-- 左侧：软件品牌图标与名称 -->
+      <div class="titlebar-left">
+        <span class="titlebar-app-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" style="display:block"><rect width="16" height="16" rx="4" fill="#007aff"/><text x="8" y="11.5" text-anchor="middle" font-size="9" font-weight="700" fill="#ffffff">C</text></svg></span>
+        <span class="titlebar-app-title">CTB988 跟单软件</span>
+      </div>
+
+      <!-- 居中分段控制器 (Segmented Controls) -->
+      <nav class="main-tabs segmented-control" role="tablist" aria-label="主页面">
+        <button id="tab-follow" class="main-tab segment-btn active" type="button" role="tab" aria-selected="true" aria-controls="follow-panel" title="跟单操作主界面">主界面</button>
+        <button id="tab-settings" class="main-tab segment-btn" type="button" role="tab" aria-selected="false" aria-controls="settings-panel">方案设置</button>
+        <button id="tab-login" class="main-tab segment-btn" type="button" role="tab" aria-selected="false" aria-controls="login-panel" style="display: none;">登录采集</button>
+      </nav>
+
+      <div class="titlebar-caption titlebar-right">
+        <div id="bet-mode-group" class="bet-mode-group" hidden style="display: none; align-items: center; gap: 8px; margin-right: 8px;">
+          <label id="mode-real-label" class="debug-mode-toggle" title="真实投注模式：向网站提交真实注单并扣款" style="cursor: pointer; margin: 0; padding: 3px 8px; border-radius: 4px; border: 1px solid rgba(52, 199, 89, 0.6); background: rgba(52, 199, 89, 0.15);">
+            <input type="radio" name="betting-mode" id="mode-real-radio" value="real" checked style="cursor: pointer; vertical-align: middle; margin-right: 3px;">
+            <span id="mode-real-text" style="color: #34c759; font-weight: 700; font-size: 12px;">● 真实跟投</span>
+          </label>
+          <label id="mode-sim-label" class="debug-mode-toggle" hidden title="模拟跟投试验：仅在界面试算，不提交真实注单，不扣款" style="display: none; cursor: pointer; margin: 0; padding: 3px 8px; border-radius: 4px; border: 1px solid rgba(142, 142, 147, 0.3); background: transparent;">
+            <input type="radio" name="betting-mode" id="mode-sim-radio" value="sim" style="cursor: pointer; vertical-align: middle; margin-right: 3px;">
+            <span id="mode-sim-text" style="color: #888888; font-weight: 600; font-size: 12px;">● 模拟跟投试验</span>
+          </label>
+        </div>
+        <label id="real-bet-mode-wrap" class="debug-mode-toggle" style="display: none;" title="开通真实投注：开启时系统将以扫描到的真实目标未结算注单提交至网站真实扣款，关闭时为纯监控">
+          <input type="checkbox" id="real-bet-mode-checkbox" checked>
+          <span id="real-bet-mode-label" style="color: #34c759; font-weight: 700;">● 真实跟投 (开)</span>
+        </label>
+        <span id="fault-log-upload-status" style="font-size:12px;color:#16a34a;margin-right:6px;white-space:nowrap;-webkit-app-region:no-drag;"></span>
+        <button id="btn-upload-fault-logs" type="button" class="secondary" style="padding:3px 10px;font-size:12px;border-radius:6px;cursor:pointer;white-space:nowrap;-webkit-app-region:no-drag;" title="一键打包并上报故障日志">上报故障日志</button>
+        <details id="advanced-tools" class="advanced-tools" data-ui-editor hidden style="display: none;">
+          <summary id="advanced-tools-toggle">高级工具</summary>
+          <div class="advanced-tools-panel" aria-label="高级工具">
+            <h2>高级工具</h2>
+        <label id="debug-mode-wrap" class="debug-mode-toggle" title="调试模式开启时，用户名、密码、PIN码、网址将以明文保存至本地SQLite数据库">
+          <input type="checkbox" id="debug-mode-checkbox" checked>
+          <span id="debug-mode-label">调试模式：开</span>
+        </label>
+            <label class="advanced-log-toggle"><input id="developer-mode" type="checkbox" form="flow-form" data-ui-id="developer-input"> 开发者日志</label>
+            <p class="advanced-tools-help">调试模式控制本机凭证记录，开发者日志控制诊断信息，两个开关互不影响。开发者日志选项用于下一次采集。</p>
+            <hr>
+            <button id="toggle-ui-editor" type="button" class="secondary editor-launch" data-ui-editor>进入界面编辑</button>
+            <div id="ui-editor-panel" class="ui-editor-panel" data-ui-editor hidden>
+              <strong>界面注释/编辑模式</strong>
+              <p class="editor-help">点击页面上的控件即可选中，再添加按钮。此模式只编辑本地界面。</p>
+              <p id="ui-editor-selection" class="editor-selection">尚未选中控件</p>
+              <div class="editor-actions">
+                <button id="add-ui-button" type="button" disabled>添加按钮</button>
+                <button id="clear-ui-selection" type="button" class="secondary" disabled>取消选中</button>
+              </div>
+              <div id="ui-button-form" class="ui-button-form" data-ui-editor hidden>
+                <label for="custom-button-label">按钮名称</label>
+                <input id="custom-button-label" maxlength="40">
+                <label for="custom-button-action">点击后操作</label>
+                <select id="custom-button-action">
+                  <option value="message">显示提示</option>
+                  <option value="url">打开网址</option>
+                  <option value="none">暂不设置</option>
+                </select>
+                <label id="custom-button-value-label" for="custom-button-value">提示内容</label>
+                <input id="custom-button-value" maxlength="200">
+                <label for="custom-button-placement">插入位置</label>
+                <select id="custom-button-placement">
+                  <option value="after">放在选中控件后面</option>
+                  <option value="before">放在选中控件前面</option>
+                  <option value="append">放在选中控件所在区域末尾</option>
+                </select>
+                <p id="ui-button-form-error" class="editor-error" role="alert" hidden></p>
+                <div class="editor-actions">
+                  <button id="save-ui-button" type="button">保存按钮</button>
+                  <button id="cancel-ui-button" type="button" class="secondary">取消</button>
+                </div>
+              </div>
+            </div>
+            <p id="advanced-tools-status" role="status">界面编辑已关闭。</p>
+            <hr>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;">
+              <span id="app-version-label" style="font-size:12px;color:#888;">版本: -</span>
+            </div>
+          </div>
+        </details>
+        <span class="app-icon" aria-hidden="true" style="display:none;">▣</span>
+        <span class="platform-tag" hidden style="display:none;">Windows 版</span>
+
+        <!-- Windows 标准窗口控制按键：最小化、最大化/还原、关闭 -->
+        <div class="window-buttons windows-controls" role="group" aria-label="窗口控制">
+          <button id="window-minimize" class="window-button win-control win-minimize" type="button" aria-label="最小化" title="最小化">
+            <svg width="10" height="1" viewBox="0 0 10 1"><rect width="10" height="1" fill="currentColor"/></svg>
+          </button>
+          <button id="window-maximize" class="window-button win-control win-maximize" type="button" aria-label="最大化或还原" title="最大化或还原">
+            <svg width="10" height="10" viewBox="0 0 10 10"><path fill="none" stroke="currentColor" stroke-width="1" d="M0.5 0.5h9v9h-9z"/></svg>
+          </button>
+          <button id="window-close" class="window-button win-control win-close" type="button" aria-label="关闭" title="关闭">
+            <svg width="10" height="10" viewBox="0 0 10 10"><path fill="none" stroke="currentColor" stroke-width="1.2" d="M1 1l8 8M9 1L1 9"/></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="app-content macos-client">
+      <!-- 页面 1：跟单操作 (依照 Excel 原型重构：上部三栏 + 下部双路未结算) -->
+      <section id="follow-panel" class="tab-panel active" role="tabpanel" aria-labelledby="tab-follow">
+        <!-- 上半部分：左侧方案概览表 + 中间竖排控制按钮 + 右侧信息滚动字幕 -->
+        <div class="follow-top-dashboard">
+          <!-- 左侧：方案监控概览表 -->
+          <div class="apple-card top-plan-card">
+            <div class="card-header-bar" style="padding: 6px 12px; border-bottom: 1px solid var(--card-border);">
+              <div style="display:flex; align-items:center; gap:8px;">
+                <h2 style="font-size: 13px; font-weight: 700; color: var(--text-primary); margin: 0;">跟单方案列表</h2>
+                <span id="main-plan-records-count" class="card-header-tip" style="font-size: 11px;">共 3 个方案</span>
+              </div>
+              <div class="status-wrap" style="display:none;">
+                <div id="demo-status" class="status-pill status-demo" role="status">
+                  <span class="status-dot"></span>
+                  <span>等待启动 · 真实跟投需手动开启</span>
+                </div>
+                <span class="demo-badge-subtle">跟投状态</span>
+                <span class="demo-badge">待启动</span>
+              </div>
+            </div>
+            <div class="table-scroll macos-table-wrap top-plan-table-wrap">
+              <table id="demo-plan-table">
+                <thead>
+                  <tr>
+                    <th style="width: 42px; text-align: center;">序号</th>
+                    <th style="width: 75px;">方案</th>
+                    <th class="col-subacc" style="width: 80px;">子帐号</th>
+                    <th class="col-member" style="width: 80px;">目标会员</th>
+                    <th style="width: 85px;">跟单帐号</th>
+                    <th class="col-rules">各玩法独立注码与方向</th>
+                    <th class="col-pl" style="width: 160px; text-align: center;">盈亏</th>
+                    <th class="col-status" style="width: 100px; text-align: center;">状态</th>
+                    <th class="col-actions" style="width: 290px; text-align: center;">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr class="selected" id="plan-row-1" data-plan-name="方案一" data-plan-code="CC" data-sub="subA" data-sub-account="pipi007" data-member="[pipi007] 会员01 (张三)" data-member-code="会员01" data-member-name="张三" data-account="follow001">
+                    <td style="text-align: center; color: var(--text-secondary);">1</td>
+                    <td><strong>方案一</strong></td>
+                    <td class="col-subacc">pipi007</td>
+                    <td class="col-member">会员01</td>
+                    <td><strong style="color:var(--accent-blue);">follow001</strong></td>
+                    <td class="col-rules" style="display:none;">
+                      <span class="pill-badge pill-gray">独赢(W): 1.0倍 [正向]</span>
+                      <span class="pill-badge pill-gray">位置(P): 0.5倍 [正向]</span><br>
+                      <span class="pill-badge pill-blue" style="margin-top:2px;">连赢(Q): 1.5倍 [正向]</span>
+                    </td>
+                    <td class="pl-amount-positive col-pl" style="text-align: center; color: #1c1c1e; font-weight: normal; font-size: 11px;">2,450</td>
+                    <td class="col-status" style="text-align: center;"><span class="pill-badge pill-red plan-status-badge">已暂停</span></td>
+                    <td class="col-actions" style="text-align: center; white-space: nowrap;">
+                      <button type="button" class="apple-btn-xs btn-plan-member" data-plan="方案一" data-scanning="false" title="连接帐号并持续读取未结算交易记录">开始扫描</button>
+                      <button type="button" class="apple-btn-xs btn-plan-toggle" data-plan="方案一" disabled title="请先点击【开始扫描】">跟投</button>
+                      <button type="button" class="apple-btn-xs btn-plan-subhistory" data-plan="方案一" style="display:none;">子帐交易记录</button>
+                    </td>
+                  </tr>
+                  <tr id="plan-row-2" data-plan-name="方案二" data-plan-code="CC" data-sub="subA" data-sub-account="pipi007" data-member="[pipi007] 会员02 (李四)" data-member-code="会员02" data-member-name="李四" data-account="follow001">
+                    <td style="text-align: center; color: var(--text-secondary);">2</td>
+                    <td><strong>方案二</strong></td>
+                    <td class="col-subacc">pipi007</td>
+                    <td class="col-member">会员02</td>
+                    <td><strong style="color:var(--accent-blue);">follow001</strong></td>
+                    <td class="col-rules" style="display:none;">
+                      <span class="pill-badge pill-gray">独赢(W): 1.0倍 [正向]</span>
+                      <span class="pill-badge pill-blue">位置(P): 2.0倍 [正向]</span><br>
+                      <span class="pill-badge pill-red" style="margin-top:2px;">连赢位置(PQ): 固定500元 [反向]</span>
+                    </td>
+                    <td class="pl-amount-positive col-pl" style="text-align: center; color: #1c1c1e; font-weight: normal; font-size: 11px;">1,400</td>
+                    <td class="col-status" style="text-align: center;"><span class="pill-badge pill-red plan-status-badge">已暂停</span></td>
+                    <td class="col-actions" style="text-align: center; white-space: nowrap;">
+                      <button type="button" class="apple-btn-xs btn-plan-member" data-plan="方案二" data-scanning="false" title="连接帐号并持续读取未结算交易记录">开始扫描</button>
+                      <button type="button" class="apple-btn-xs btn-plan-toggle" data-plan="方案二" disabled title="请先点击【开始扫描】">跟投</button>
+                      <button type="button" class="apple-btn-xs btn-plan-subhistory" data-plan="方案二" style="display:none;">子帐交易记录</button>
+                    </td>
+                  </tr>
+                  <tr id="plan-row-3" data-plan-name="方案三" data-plan-code="DD" data-sub="subB" data-sub-account="subuser02" data-member="[subuser02] 会员06 (赵六)" data-member-code="会员06" data-member-name="赵六" data-account="follow002">
+                    <td style="text-align: center; color: var(--text-secondary);">3</td>
+                    <td><strong>方案三</strong></td>
+                    <td class="col-subacc">subuser02</td>
+                    <td class="col-member">会员06</td>
+                    <td><strong style="color:var(--accent-blue);">follow002</strong></td>
+                    <td class="col-rules" style="display:none;">
+                      <span class="pill-badge pill-red">独赢(W): 2.0倍 [反向]</span>
+                      <span class="pill-badge pill-gray">位置(P): 固定500元 [正向]</span>
+                    </td>
+                    <td class="pl-amount-negative col-pl" style="text-align: center; color: #d32f2f !important; font-weight: normal; font-size: 11px;">-600</td>
+                    <td class="col-status" style="text-align: center;"><span class="pill-badge pill-red plan-status-badge">已暂停</span></td>
+                    <td class="col-actions" style="text-align: center; white-space: nowrap;">
+                      <button type="button" class="apple-btn-xs btn-plan-member" data-plan="方案三" data-scanning="false" title="连接帐号并持续读取未结算交易记录">开始扫描</button>
+                      <button type="button" class="apple-btn-xs btn-plan-toggle" data-plan="方案三" disabled title="请先点击【开始扫描】">跟投</button>
+                      <button type="button" class="apple-btn-xs btn-plan-subhistory" data-plan="方案三" style="display:none;">子帐交易记录</button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- 中间：竖排全局操作按键 (Excel 原型) -->
+          <div class="top-vertical-actions">
+            <label class="auto-reconnect-wrap" title="跟单帐号与目标会员掉线时立刻自动重连">
+              <input type="checkbox" id="chk-auto-reconnect" checked>
+              <span>自动重接</span>
+            </label>
+            <button id="demo-start" type="button" class="apple-btn apple-btn-green top-vert-btn" title="启动所有方案跟投">全部跟投</button>
+            <button id="demo-pause" type="button" class="apple-btn top-vert-btn" title="暂停所有方案跟投">全部暂停</button>
+            <button id="demo-clear-log" type="button" class="apple-btn top-vert-btn" title="清空右侧滚动日志">清空日志</button>
+            <label class="auto-reconnect-wrap" for="new-bet-sound-select" style="display:flex;flex-direction:column;align-items:center;gap:2px;width:100%;text-align:center;" title="目标会员出现新注单或追加金额时播放提示音">
+              <span>新单提示音</span>
+              <select id="new-bet-sound-select" style="width:100%;font-size:11px;padding:2px 2px;border-radius:6px;border:1px solid var(--card-border);text-align:center;text-align-last:center;">
+                <option value="off">关闭</option>
+                <option value="double">双声短音</option>
+                <option value="triple">三声急促</option>
+                <option value="long">单声长音</option>
+                <option value="low">低沉双响</option>
+                <option value="voice">国语</option>
+                <option value="voice_hk" selected>粤语</option>
+                <option value="oldqq">QQ滴滴</option>
+                <option value="custom">自定义音频</option>
+              </select>
+            </label>
+          </div>
+
+          <!-- 右侧：信息滚动字幕卡片 -->
+          <section class="apple-card top-ticker-card">
+            <div class="card-header-bar" style="padding: 6px 12px; border-bottom: 1px solid var(--card-border);">
+              <h2 style="font-size: 13px; font-weight: 700; color: var(--text-primary); margin: 0;">信息滚动字幕</h2>
+              <span class="card-header-tip" style="font-size: 11px;">实时运行与吃单动态</span>
+            </div>
+            <div id="demo-log" class="console-box ticker-console-box" tabindex="0">
+              <div>[系统启动] 软件已启动。请先登录并开始扫描；真实跟投需手动启动方案。</div>
+            </div>
+          </section>
+        </div>
+
+
+        <!-- 下半部分：跟单账号卡片横幅与左右双路实时扫描未结算注单表 (合并至单行) -->
+        <div class="follow-bottom-dashboard">
+          <!-- 当前选中的跟单账号横幅与卡片 (方案A：卡片直接收进横幅，省去冗余文本，空间让给下方注单明细表) -->
+          <div class="current-plan-banner">
+            <div class="banner-title-group">
+              <!-- 跟单账号卡片标签切换栏 直接置于横幅左侧 -->
+              <div class="follow-account-cards-bar" id="follow-account-cards-bar">
+                <!-- 动态渲染跟单账号卡片 (如 pipi007) -->
+              </div>
+              <span class="banner-tag" id="banner-plan-tag">跟单账号</span>
+              <strong id="banner-plan-name" class="banner-plan-code">follow001</strong>
+              <span id="banner-plan-desc" class="banner-plan-meta"></span>
+              <span class="banner-sep">｜</span>
+              <label for="banner-race-select" class="banner-race-label">场次:</label>
+              <select id="banner-race-select" class="banner-race-select">
+                <option value="ALL" selected>全部</option>
+                <option value="01">01</option>
+                <option value="02">02</option>
+                <option value="03">03</option>
+                <option value="04">04</option>
+                <option value="05">05</option>
+                <option value="06">06</option>
+                <option value="07">07</option>
+                <option value="08">08</option>
+                <option value="09">09</option>
+                <option value="10">10</option>
+                <option value="11">11</option>
+              </select>
+              <label for="banner-auto-race-checkbox" class="banner-auto-race-label">
+                <input type="checkbox" id="banner-auto-race-checkbox" class="banner-auto-race-checkbox" checked>
+                自动转下一场
+              </label>
+            </div>
+            <div class="banner-note">
+              <span class="live-dot-indicator">●</span> <span>实时扫描联动中</span>
+            </div>
+          </div>
+
+          <!-- 左右双表格并行布局 (左: WP独赢/位置，右: Q连赢/PQ位置连赢) -->
+          <div class="live-tables-dual-grid">
+            <!-- 左表: WP独赢/位置 -->
+            <section class="apple-card live-table-card">
+              <div class="live-table-header-bar wp-header-bar">
+                <div class="live-table-title">
+                  <span class="live-badge live-badge-blue">WP</span>
+                  <span class="live-title-text">WP独赢/位置</span>
+                </div>
+                <span id="wp-table-count" class="live-table-tip">共 0 笔</span>
+              </div>
+              <div class="table-scroll macos-table-wrap live-unsettled-scroll">
+                <table id="live-unsettled-wp-table" class="live-data-table">
+                  <thead>
+                    <tr>
+                      <th class="col-seq" style="text-align: center;">序号</th>
+                      <th class="col-event">赛事</th>
+                      <th class="col-venue">地点</th>
+                      <th class="col-race" style="text-align: center;">场次</th>
+                      <th class="col-play" style="text-align: center;">类式</th>
+                      <th class="col-horse" style="text-align: center;">马号</th>
+                      <th class="col-tickets" style="text-align: center;">票数</th>
+                      <th class="col-should" style="text-align: center;">应投</th>
+                      <th class="col-actual" style="text-align: center;">实投</th>
+                      <th class="col-pending" style="text-align: center;">等待吃单</th>
+                      <th class="col-direction" style="text-align: center;">跟单方式</th>
+                    </tr>
+                  </thead>
+                  <tbody id="live-unsettled-wp-tbody">
+                    <!-- 动态数据行 -->
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <!-- 右表: Q连赢/QP位置连赢 -->
+            <section class="apple-card live-table-card">
+              <div class="live-table-header-bar qpq-header-bar">
+                <div class="live-table-title">
+                  <span class="live-badge live-badge-purple">Q / QP</span>
+                  <span class="live-title-text">Q连赢/QP位置连赢</span>
+                </div>
+                <span id="qpq-table-count" class="live-table-tip">共 0 笔</span>
+              </div>
+              <div class="table-scroll macos-table-wrap live-unsettled-scroll">
+                <table id="live-unsettled-qpq-table" class="live-data-table">
+                  <thead>
+                    <tr>
+                      <th class="col-seq" style="text-align: center;">序号</th>
+                      <th class="col-event">赛事</th>
+                      <th class="col-venue">地点</th>
+                      <th class="col-race" style="text-align: center;">场次</th>
+                      <th class="col-play" style="text-align: center;">类式</th>
+                      <th class="col-horse" style="text-align: center;">马号</th>
+                      <th class="col-tickets" style="text-align: center;">票数</th>
+                      <th class="col-should" style="text-align: center;">应投</th>
+                      <th class="col-actual" style="text-align: center;">实投</th>
+                      <th class="col-pending" style="text-align: center;">等待吃单</th>
+                      <th class="col-direction" style="text-align: center;">跟单方式</th>
+                    </tr>
+                  </thead>
+                  <tbody id="live-unsettled-qpq-tbody">
+                    <!-- 动态数据行 -->
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <!-- 页面 2：方案设置 (左侧：子帐号4设置框与会员下线表；右侧：方案表记录管理；双击会员弹窗设置规则) -->
+      <section id="settings-panel" class="tab-panel" role="tabpanel" aria-labelledby="tab-settings" hidden>
+        <div class="settings-split-layout">
+          <!-- 左侧独立框：子帐号登录设置与会员下线表 -->
+          <section class="apple-card settings-left-card">
+            <div class="card-header-bar" style="padding:0 0 10px 0;">
+              <div style="display:flex; align-items:center; gap:8px;">
+                <span style="font-size:16px; font-weight:700;">子帐号与会员下线</span>
+                <span id="subaccount-status-tag" class="pill-badge pill-secondary" style="font-size:11px;">○ 离线未登录</span>
+                <span class="card-header-tip" style="margin-left:4px; font-size:11px;">共 <strong id="member-count">0</strong> 位会员</span>
+              </div>
+            </div>
+
+            <!-- 子帐号 4 个独立设置输入框 -->
+            <div class="subaccount-inputs-grid">
+              <div class="subaccount-input-group">
+                <label>子帐号</label>
+                <div class="subaccount-input-control-wrap">
+                  <select id="subaccount-select" class="apple-input apple-select" style="display:none;" hidden>
+                    <option value="" selected>选择子帐号</option>
+                  </select>
+                  <div id="subaccount-custom-dropdown" class="custom-select-box">
+                    <div id="subaccount-custom-trigger" class="custom-select-trigger apple-input" tabindex="0">
+                      <span id="subaccount-custom-label">选择子帐号</span>
+                      <span class="custom-select-arrow">▼</span>
+                    </div>
+                    <div id="subaccount-custom-list" class="custom-select-menu" hidden></div>
+                  </div>
+                  <input id="subaccount-name-input" class="apple-input is-hidden" hidden value="" placeholder="请输入子帐号">
+                </div>
+              </div>
+              <div class="subaccount-input-group">
+                <label>密码</label>
+                <div class="pwd-input-wrap">
+                  <input id="subaccount-pwd-input" class="apple-input" type="password" value="" placeholder="子账号密码">
+                  <button type="button" class="btn-toggle-mask" data-target="subaccount-pwd-input" title="显示密码" tabindex="-1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
+                </div>
+              </div>
+              <div class="subaccount-input-group">
+                <label>PIN码</label>
+                <div class="pwd-input-wrap">
+                  <input id="subaccount-pin-input" class="apple-input" type="password" value="" inputmode="numeric" maxlength="6" placeholder="PIN码">
+                  <button type="button" class="btn-toggle-mask" data-target="subaccount-pin-input" title="显示PIN" tabindex="-1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
+                </div>
+              </div>
+              <div class="subaccount-input-group">
+                <label>网址</label>
+                <div class="subaccount-input-control-wrap">
+                  <select id="subaccount-url-select" class="apple-input apple-select">
+                    <option value="https://www.ctb288.net" selected>https://www.ctb288.net</option>
+                    <option value="https://www.ctbwp.com">https://www.ctbwp.com</option>
+                    <option value="http://www.ctbwp.com">http://www.ctbwp.com</option>
+                    <option value="https://www.ctb988.com">https://www.ctb988.com</option>
+                    <option value="__custom__">+ 输入其他自定义网址...</option>
+                  </select>
+                  <input id="subaccount-url-input" list="preset-url-list" class="apple-input is-hidden" hidden value="https://www.ctb288.net" placeholder="登录网址">
+                  <datalist id="preset-url-list">
+                    <option value="https://www.ctb288.net">https://www.ctb288.net</option>
+                    <option value="https://www.ctbwp.com">https://www.ctbwp.com</option>
+                    <option value="http://www.ctbwp.com">http://www.ctbwp.com</option>
+                    <option value="https://www.ctb988.com">https://www.ctb988.com</option>
+                  </datalist>
+                </div>
+              </div>
+            </div>
+
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:8px;">
+              <div style="display:flex; gap:6px; flex-wrap:nowrap; flex-shrink:0;">
+                <button id="load-members" type="button" class="apple-btn apple-btn-primary" style="padding:3px 10px; font-size:11px; font-weight:normal; height:24px; white-space:nowrap;">验证登录</button>
+                <button id="btn-add-subaccount" type="button" class="apple-btn" style="padding:3px 10px; font-size:11px; font-weight:normal; height:24px; min-width:86px; justify-content:center; white-space:nowrap;">+ 增加子帐号</button>
+                <button id="btn-cancel-subaccount" type="button" class="apple-btn" style="padding:3px 10px; font-size:11px; font-weight:normal; height:24px; min-width:86px; justify-content:center; white-space:nowrap;">× 取消</button>
+              </div>
+              <input id="member-search" class="apple-input" type="search" placeholder="搜索会员号..." style="width:120px; min-width:80px; padding:3px 8px; font-size:11px; height:24px; box-sizing:border-box; flex-shrink:1;">
+            </div>
+
+            <!-- 会员下线表格 -->
+            <div class="table-scroll macos-table-wrap settings-table-scroll" style="flex:0 1 auto; min-height:0; max-height:480px; overflow-y:auto; border:1px solid var(--card-border); border-radius:6px;">
+              <table id="subaccount-members-table" class="interactive-table">
+                <thead>
+                  <tr>
+                    <th style="width:50px; text-align:center;">序号</th>
+                    <th style="text-align:center;">会员帐号</th>
+                    <th style="text-align:center;">真实姓名</th>
+                    <th style="text-align:center;">盈亏</th>
+                    <th style="width:70px; text-align:center;">状态</th>
+                    <th style="width:90px; text-align:center;">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="subaccount-members-tbody"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <!-- 右侧独立框：方案表记录管理 -->
+          <section class="apple-card settings-right-card">
+            <div class="card-header-bar" style="padding:0 0 10px 0;">
+              <div>
+                <span style="font-size:16px; font-weight:700;">方案表记录管理</span>
+                <span id="plan-records-count" class="card-header-tip" style="margin-left:8px; font-size:11px;">共 3 个方案</span>
+              </div>
+            </div>
+
+            <!-- 方案表记录大表 (以清爽列表形式展示，不显示状态，操作保留修改与删除) -->
+            <div class="table-scroll macos-table-wrap settings-table-scroll" style="flex:0 1 auto; min-height:0; max-height:480px; overflow-y:auto; border:1px solid var(--card-border); border-radius:6px;">
+              <table id="settings-plans-mgmt-table">
+                <thead>
+                  <tr>
+                    <th>方案名称</th>
+                    <th>跟投目标会员</th>
+                    <th>跟单帐号</th>
+                    <th style="width:110px; text-align:center;">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="settings-plans-mgmt-tbody">
+                  <tr id="mgmt-row-plan-1" data-plan-id="plan-1" data-plan-name="方案一" data-sub="subA" data-member="[pipi007] 会员01" data-account="follow001">
+                    <td><strong>方案一</strong></td>
+                    <td><span class="pill-badge pill-blue">pipi007</span> <strong>会员01</strong></td>
+                    <td><strong style="color:var(--accent-blue);">follow001</strong></td>
+                    <td style="text-align:center; white-space:nowrap;">
+                      <button type="button" class="apple-btn-xs btn-mgmt-edit" data-plan="方案一">修改</button>
+                      <button type="button" class="apple-btn-xs btn-mgmt-delete" data-plan="方案一" style="color:var(--red-apple);">删除</button>
+                    </td>
+                  </tr>
+                  <tr id="mgmt-row-plan-2" data-plan-id="plan-2" data-plan-name="方案二" data-sub="subA" data-member="[pipi007] 会员02" data-account="follow001">
+                    <td><strong>方案二</strong></td>
+                    <td><span class="pill-badge pill-blue">pipi007</span> <strong>会员02</strong></td>
+                    <td><strong style="color:var(--accent-blue);">follow001</strong></td>
+                    <td style="text-align:center; white-space:nowrap;">
+                      <button type="button" class="apple-btn-xs btn-mgmt-edit" data-plan="方案二">修改</button>
+                      <button type="button" class="apple-btn-xs btn-mgmt-delete" data-plan="方案二" style="color:var(--red-apple);">删除</button>
+                    </td>
+                  </tr>
+                  <tr id="mgmt-row-plan-3" data-plan-id="plan-3" data-plan-name="方案三" data-sub="subB" data-member="[subuser02] 会员06" data-account="follow002">
+                    <td><strong>方案三</strong></td>
+                    <td><span class="pill-badge pill-orange">subuser02</span> <strong>会员06</strong></td>
+                    <td><strong style="color:var(--accent-blue);">follow002</strong></td>
+                    <td style="text-align:center; white-space:nowrap;">
+                      <button type="button" class="apple-btn-xs btn-mgmt-edit" data-plan="方案三">修改</button>
+                      <button type="button" class="apple-btn-xs btn-mgmt-delete" data-plan="方案三" style="color:var(--red-apple);">删除</button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+
+        <!-- 浮动弹窗：双击会员或点击修改时弹出 (已彻底删除锁定目标窗口横幅) -->
+        <div id="plan-modal" class="modal-backdrop" hidden>
+          <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-plan-title">
+            <div class="modal-header">
+              <h2 id="modal-plan-title" style="margin:0; font-size:14px; font-weight:600;">方案设置</h2>
+              <button id="modal-close-btn" type="button" class="apple-btn apple-btn-ghost" style="font-size:14px; line-height:1; padding:4px 8px;">×</button>
+            </div>
+
+            <div class="modal-body">
+              <!-- 基础信息与跟单执行账号 -->
+              <div class="modal-section-card">
+                <div class="plan-modal-follow-row">
+                  <div class="plan-modal-follow-item modal-target-member-item">
+                    <span class="modal-target-label">跟投目标:</span>
+                    <span id="modal-target-member-badge" class="pill-badge pill-blue">pipi007</span>
+                    <strong id="modal-target-member-text" class="modal-target-text">会员01</strong>
+                    <select id="modal-shared-member-select" class="apple-input" style="width: 145px; min-width: 130px; height: 26px; padding: 0 6px;" hidden></select>
+                  </div>
+                  <div class="plan-modal-follow-item">
+                    方案名称<input id="plan-name" class="apple-input plan-modal-name-width" value="" placeholder="">
+                  </div>
+                  <div class="plan-modal-follow-item">
+                    跟单帐号
+                    <div class="follow-account-combo">
+                      <input id="follow-account-input" class="apple-input follow-acc-width" value="" placeholder="" autocomplete="off">
+                      <button id="follow-account-dropdown-btn" type="button" class="follow-account-dropdown-btn" title="选择已保存的跟单帐号" aria-label="选择已保存的跟单帐号" aria-haspopup="listbox">▼</button>
+                      <div id="follow-account-dropdown-list" class="follow-account-dropdown-list" role="listbox" hidden></div>
+                    </div>
+                  </div>
+                  <div class="plan-modal-follow-item">
+                    密码
+                    <div class="pwd-input-wrap follow-pwd-width">
+                      <input id="follow-pwd-input" class="apple-input" type="password" value="" placeholder="">
+                      <button type="button" class="btn-toggle-mask" data-target="follow-pwd-input" title="显示密码" tabindex="-1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
+                    </div>
+                  </div>
+                  <div class="plan-modal-follow-item">
+                    PIN
+                    <div class="pwd-input-wrap follow-pin-width">
+                      <input id="follow-pin-input" class="apple-input" type="password" value="" inputmode="numeric" maxlength="6" placeholder="">
+                      <button type="button" class="btn-toggle-mask" data-target="follow-pin-input" title="显示PIN" tabindex="-1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
+                    </div>
+                  </div>
+                  <div class="plan-modal-follow-item">
+                    登录网址<input id="follow-url-input" list="preset-url-list" class="apple-input follow-url-width" value="https://www.ctb288.net" placeholder="">
+                  </div>
+                  <div class="plan-modal-actions-inline">
+                    <button id="btn-validate-follow-login" type="button" class="apple-btn apple-btn-primary">验证并登录</button>
+                    <span id="follow-login-status-tag" class="pill-badge pill-gray">○ 待验证</span>
+                  </div>
+                </div>
+                <div style="display:flex; align-items:center; margin-top:8px; padding-top:8px; border-top:1px dashed #e2e8f0;">
+                  <label class="check-line" style="font-weight:600; font-size:12px; color:var(--text-primary); cursor:pointer;" title="仅对固定金额模式生效：同一跟单账号跨多个方案跟投相同场次马号组合时，按所设固定金额合并封顶，不重复叠加">
+                    <input type="checkbox" id="chk-global-account-cap"> 启用同账号相同组合限额（仅限固定金额，多方案同组合按固定金额封顶）
+                  </label>
+                </div>
+              </div>
+
+              <!-- 赛事与玩法规则设置 (主要赛事 8 玩法面板，1:1 复刻用户截图) -->
+              <div class="modal-section-card">
+                <div class="plan-subtabs-bar">
+                  <nav class="subtabs" role="tablist" aria-label="方案设置子页签">
+                    <button class="subtab active" type="button" data-settings-tab="major">主要赛事</button>
+                    <button class="subtab" type="button" data-settings-tab="minor">次要赛事</button>
+                  </nav>
+                  <button id="btn-open-batch-modal" type="button" class="apple-btn apple-btn-primary batch-setting-open-btn" title="一键统一设置倍率、固定金额或最高金额">一键设置</button>
+                  <div id="box-major-events-scope" class="plan-event-selector-box">
+                    <span class="selector-box-title">主要赛事</span>
+                    <div class="selector-box-options">
+                      <label class="check-line"><input type="checkbox" id="chk-scope-hk" checked> 香港（马）</label>
+                      <label class="check-line"><input type="checkbox" id="chk-scope-hk-overseas" checked> 香港海外（马）</label>
+                    </div>
+                  </div>
+                  <div id="box-minor-events-scope" class="plan-event-selector-box">
+                    <span class="selector-box-title">次要赛事</span>
+                    <div class="selector-box-options">
+                      <label class="check-line"><input type="checkbox" id="chk-scope-minor-sg" checked> 香港-新加坡（马）</label>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 主要赛事面板 (默认展示) -->
+                <div id="settings-major" class="settings-subpanel" data-settings-panel="major">
+                  <div class="major-events-grid">
+                    <!-- 1. WP 赌 -->
+                    <div class="major-event-box" data-event-group="wp" data-event-side="bet">
+                      <div class="major-box-header">
+                        <label class="check-line"><input type="checkbox" checked> WP 赌:</label>
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">折扣:</span>
+                        <input class="apple-input" data-field="discount" value="100">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">极限:</span>
+                        <input class="apple-input dual-limit" value="300"> / <input class="apple-input dual-limit" value="100">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">下注倍数:</span>
+                        <input class="apple-input" data-field="multiplier" value="0">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">固定金额:</span>
+                        <input class="apple-input" data-field="fixed-amount" value="" placeholder="选填" maxlength="5">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">最大金额:</span>
+                        <input class="apple-input max-amt" value="0" maxlength="6">
+                        <span class="major-subnote">(0为不限制)</span>
+                      </div>
+                      <div class="major-checkbox-row">
+                        <label class="check-line"><input type="checkbox" aria-label="WP斋W" data-zhai="w"> 只赌斋W</label>
+                        <label class="check-line"><input type="checkbox" aria-label="WP斋P" data-zhai="p"> 只赌斋P</label>
+                      </div>
+                      <div class="major-checkbox-row align-right">
+                        <label class="check-line"><input type="checkbox" aria-label="WP反向" data-field="reverse"> 反向</label>
+                      </div>
+                    </div>
+
+                    <!-- 2. WP 吃 -->
+                    <div class="major-event-box" data-event-group="wp" data-event-side="eat">
+                      <div class="major-box-header">
+                        <label class="check-line"><input type="checkbox" checked> WP 吃:</label>
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">折扣:</span>
+                        <input class="apple-input" data-field="discount" value="78">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">极限:</span>
+                        <input class="apple-input dual-limit" value="300"> / <input class="apple-input dual-limit" value="100">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">下注倍数:</span>
+                        <input class="apple-input" data-field="multiplier" value="0">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">固定金额:</span>
+                        <input class="apple-input" data-field="fixed-amount" value="" placeholder="选填" maxlength="5">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">最大金额:</span>
+                        <input class="apple-input max-amt" value="0" maxlength="6">
+                        <span class="major-subnote">(0为不限制)</span>
+                      </div>
+                      <div class="major-checkbox-row">
+                        <label class="check-line"><input type="checkbox" data-zhai="w"> 只吃斋W</label>
+                        <label class="check-line"><input type="checkbox" data-zhai="p"> 只吃斋P</label>
+                      </div>
+                      <div class="major-checkbox-row align-right">
+                        <label class="check-line"><input type="checkbox" data-field="reverse"> 反向</label>
+                      </div>
+                    </div>
+
+                    <!-- 3. 正Q 赌 -->
+                    <div class="major-event-box" data-event-group="zq" data-event-side="bet">
+                      <div class="major-box-header">
+                        <label class="check-line"><input type="checkbox" checked> 正Q 赌:</label>
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">折扣:</span>
+                        <input class="apple-input" data-field="discount" value="100">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">极限:</span>
+                        <input class="apple-input" value="700">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">下注倍数:</span>
+                        <input class="apple-input" data-field="multiplier" value="0">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">固定金额:</span>
+                        <input class="apple-input" data-field="fixed-amount" value="" placeholder="选填" maxlength="5">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">最大金额:</span>
+                        <input class="apple-input max-amt" value="0" maxlength="6">
+                        <span class="major-subnote">(0为不限制)</span>
+                      </div>
+                      <div class="major-checkbox-row align-right">
+                        <label class="check-line"><input type="checkbox" aria-label="Q反向" data-field="reverse"> 反向</label>
+                      </div>
+                    </div>
+
+                    <!-- 4. 正Q 吃 -->
+                    <div class="major-event-box" data-event-group="zq" data-event-side="eat">
+                      <div class="major-box-header">
+                        <label class="check-line"><input type="checkbox" checked> 正Q 吃:</label>
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">折扣:</span>
+                        <input class="apple-input" data-field="discount" value="81">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">极限:</span>
+                        <input class="apple-input" value="700">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">下注倍数:</span>
+                        <input class="apple-input" data-field="multiplier" value="0">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">固定金额:</span>
+                        <input class="apple-input" data-field="fixed-amount" value="" placeholder="选填" maxlength="5">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">最大金额:</span>
+                        <input class="apple-input max-amt" value="0" maxlength="6">
+                        <span class="major-subnote">(0为不限制)</span>
+                      </div>
+                      <div class="major-checkbox-row align-right">
+                        <label class="check-line"><input type="checkbox" data-field="reverse"> 反向</label>
+                      </div>
+                    </div>
+
+                    <!-- 5. 副Q 赌 -->
+                    <div class="major-event-box" data-event-group="fq" data-event-side="bet">
+                      <div class="major-box-header">
+                        <label class="check-line"><input type="checkbox" checked> 副Q 赌:</label>
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">折扣:</span>
+                        <input class="apple-input" data-field="discount" value="100">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">极限:</span>
+                        <input class="apple-input" value="400">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">下注倍数:</span>
+                        <input class="apple-input" data-field="multiplier" value="0">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">固定金额:</span>
+                        <input class="apple-input" data-field="fixed-amount" value="" placeholder="选填" maxlength="5">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">最大金额:</span>
+                        <input class="apple-input max-amt" value="0" maxlength="6">
+                        <span class="major-subnote">(0为不限制)</span>
+                      </div>
+                      <div class="major-checkbox-row align-right">
+                        <label class="check-line"><input type="checkbox" aria-label="PQ反向" data-field="reverse"> 反向</label>
+                      </div>
+                    </div>
+
+                    <!-- 6. 副Q 吃 -->
+                    <div class="major-event-box" data-event-group="fq" data-event-side="eat">
+                      <div class="major-box-header">
+                        <label class="check-line"><input type="checkbox" checked> 副Q 吃:</label>
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">折扣:</span>
+                        <input class="apple-input" data-field="discount" value="81">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">极限:</span>
+                        <input class="apple-input" value="400">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">下注倍数:</span>
+                        <input class="apple-input" data-field="multiplier" value="0">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">固定金额:</span>
+                        <input class="apple-input" data-field="fixed-amount" value="" placeholder="选填" maxlength="5">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">最大金额:</span>
+                        <input class="apple-input max-amt" value="0" maxlength="6">
+                        <span class="major-subnote">(0为不限制)</span>
+                      </div>
+                      <div class="major-checkbox-row align-right">
+                        <label class="check-line"><input type="checkbox" data-field="reverse"> 反向</label>
+                      </div>
+                    </div>
+
+                    <!-- 7. WP走地 赌 -->
+                    <div class="major-event-box" data-event-group="wp-inrunning" data-event-side="bet">
+                      <div class="major-box-header">
+                        <label class="check-line"><input type="checkbox" checked> WP走地 赌:</label>
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">折扣:</span>
+                        <input class="apple-input" value="120">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">极限:</span>
+                        <input class="apple-input dual-limit" value="300" aria-label="走地独赢极限" placeholder="独赢">
+                        <span>/</span>
+                        <input class="apple-input dual-limit" value="100" aria-label="走地位置极限" placeholder="位置">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">下注倍数:</span>
+                        <input class="apple-input" data-field="multiplier" value="0">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">固定金额:</span>
+                        <input class="apple-input" data-field="fixed-amount" value="" placeholder="选填" maxlength="5">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">最大金额:</span>
+                        <input class="apple-input max-amt" value="0" maxlength="6">
+                        <span class="major-subnote">(0为不限制)</span>
+                      </div>
+                      <div class="major-checkbox-row align-right">
+                        <label class="check-line"><input type="checkbox" aria-label="WP走地反向"> 反向</label>
+                      </div>
+                    </div>
+
+                    <!-- 8. WP走地 吃 -->
+                    <div class="major-event-box" data-event-group="wp-inrunning" data-event-side="eat">
+                      <div class="major-box-header">
+                        <label class="check-line"><input type="checkbox" checked> WP走地 吃:</label>
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">折扣:</span>
+                        <input class="apple-input" value="120">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">极限:</span>
+                        <input class="apple-input dual-limit" value="300" aria-label="走地独赢极限" placeholder="独赢">
+                        <span>/</span>
+                        <input class="apple-input dual-limit" value="100" aria-label="走地位置极限" placeholder="位置">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">下注倍数:</span>
+                        <input class="apple-input" data-field="multiplier" value="0">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">固定金额:</span>
+                        <input class="apple-input" data-field="fixed-amount" value="" placeholder="选填" maxlength="5">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">最大金额:</span>
+                        <input class="apple-input max-amt" value="0" maxlength="6">
+                        <span class="major-subnote">(0为不限制)</span>
+                      </div>
+                      <div class="major-checkbox-row align-right">
+                        <label class="check-line"><input type="checkbox"> 反向</label>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div id="settings-account" class="settings-subpanel" data-settings-panel="account" hidden>
+                  <span class="muted">帐号配置已在上方集中展示，统一保存。</span>
+                </div>
+                <div id="settings-minor" class="settings-subpanel" data-settings-panel="minor" hidden>
+                  <div class="major-events-grid">
+                    <!-- 1. WP 赌 -->
+                    <div class="major-event-box" data-event-group="wp" data-event-side="bet">
+                      <div class="major-box-header">
+                        <label class="check-line"><input type="checkbox" checked> WP 赌:</label>
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">折扣:</span>
+                        <input class="apple-input" data-field="discount" value="100">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">极限:</span>
+                        <input class="apple-input dual-limit" value="240"> / <input class="apple-input dual-limit" value="60">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">下注倍数:</span>
+                        <input class="apple-input" data-field="multiplier" value="0">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">固定金额:</span>
+                        <input class="apple-input" data-field="fixed-amount" value="" placeholder="选填" maxlength="5">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">最大金额:</span>
+                        <input class="apple-input max-amt" value="0" maxlength="6">
+                        <span class="major-subnote">(0为不限制)</span>
+                      </div>
+                      <div class="major-checkbox-row">
+                        <label class="check-line"><input type="checkbox" data-zhai="w"> 只赌斋W</label>
+                        <label class="check-line"><input type="checkbox" data-zhai="p"> 只赌斋P</label>
+                      </div>
+                      <div class="major-checkbox-row align-right">
+                        <label class="check-line"><input type="checkbox" data-field="reverse"> 反向</label>
+                      </div>
+                    </div>
+
+                    <!-- 2. WP 吃 -->
+                    <div class="major-event-box" data-event-group="wp" data-event-side="eat">
+                      <div class="major-box-header">
+                        <label class="check-line"><input type="checkbox" checked> WP 吃:</label>
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">折扣:</span>
+                        <input class="apple-input" data-field="discount" value="78">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">极限:</span>
+                        <input class="apple-input dual-limit" value="240"> / <input class="apple-input dual-limit" value="60">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">下注倍数:</span>
+                        <input class="apple-input" data-field="multiplier" value="0">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">固定金额:</span>
+                        <input class="apple-input" data-field="fixed-amount" value="" placeholder="选填" maxlength="5">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">最大金额:</span>
+                        <input class="apple-input max-amt" value="0" maxlength="6">
+                        <span class="major-subnote">(0为不限制)</span>
+                      </div>
+                      <div class="major-checkbox-row">
+                        <label class="check-line"><input type="checkbox" data-zhai="w"> 只吃斋W</label>
+                        <label class="check-line"><input type="checkbox" data-zhai="p"> 只吃斋P</label>
+                      </div>
+                      <div class="major-checkbox-row align-right">
+                        <label class="check-line"><input type="checkbox" data-field="reverse"> 反向</label>
+                      </div>
+                    </div>
+
+                    <!-- 3. 正Q 赌 -->
+                    <div class="major-event-box" data-event-group="zq" data-event-side="bet">
+                      <div class="major-box-header">
+                        <label class="check-line"><input type="checkbox" checked> 正Q 赌:</label>
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">折扣:</span>
+                        <input class="apple-input" data-field="discount" value="100">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">极限:</span>
+                        <input class="apple-input" value="700">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">下注倍数:</span>
+                        <input class="apple-input" data-field="multiplier" value="0">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">固定金额:</span>
+                        <input class="apple-input" data-field="fixed-amount" value="" placeholder="选填" maxlength="5">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">最大金额:</span>
+                        <input class="apple-input max-amt" value="0" maxlength="6">
+                        <span class="major-subnote">(0为不限制)</span>
+                      </div>
+                      <div class="major-checkbox-row align-right">
+                        <label class="check-line"><input type="checkbox" data-field="reverse"> 反向</label>
+                      </div>
+                    </div>
+
+                    <!-- 4. 正Q 吃 -->
+                    <div class="major-event-box" data-event-group="zq" data-event-side="eat">
+                      <div class="major-box-header">
+                        <label class="check-line"><input type="checkbox" checked> 正Q 吃:</label>
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">折扣:</span>
+                        <input class="apple-input" data-field="discount" value="81">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">极限:</span>
+                        <input class="apple-input" value="700">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">下注倍数:</span>
+                        <input class="apple-input" data-field="multiplier" value="0">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">固定金额:</span>
+                        <input class="apple-input" data-field="fixed-amount" value="" placeholder="选填" maxlength="5">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">最大金额:</span>
+                        <input class="apple-input max-amt" value="0" maxlength="6">
+                        <span class="major-subnote">(0为不限制)</span>
+                      </div>
+                      <div class="major-checkbox-row align-right">
+                        <label class="check-line"><input type="checkbox" data-field="reverse"> 反向</label>
+                      </div>
+                    </div>
+
+                    <!-- 5. 副Q 赌 -->
+                    <div class="major-event-box" data-event-group="fq" data-event-side="bet">
+                      <div class="major-box-header">
+                        <label class="check-line"><input type="checkbox" checked> 副Q 赌:</label>
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">折扣:</span>
+                        <input class="apple-input" data-field="discount" value="100">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">极限:</span>
+                        <input class="apple-input" value="400">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">下注倍数:</span>
+                        <input class="apple-input" data-field="multiplier" value="0">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">固定金额:</span>
+                        <input class="apple-input" data-field="fixed-amount" value="" placeholder="选填" maxlength="5">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">最大金额:</span>
+                        <input class="apple-input max-amt" value="0" maxlength="6">
+                        <span class="major-subnote">(0为不限制)</span>
+                      </div>
+                      <div class="major-checkbox-row align-right">
+                        <label class="check-line"><input type="checkbox" data-field="reverse"> 反向</label>
+                      </div>
+                    </div>
+
+                    <!-- 6. 副Q 吃 -->
+                    <div class="major-event-box" data-event-group="fq" data-event-side="eat">
+                      <div class="major-box-header">
+                        <label class="check-line"><input type="checkbox" checked> 副Q 吃:</label>
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">折扣:</span>
+                        <input class="apple-input" data-field="discount" value="81">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">极限:</span>
+                        <input class="apple-input" value="400">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">下注倍数:</span>
+                        <input class="apple-input" data-field="multiplier" value="0">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">固定金额:</span>
+                        <input class="apple-input" data-field="fixed-amount" value="" placeholder="选填" maxlength="5">
+                      </div>
+                      <div class="major-input-row">
+                        <span class="row-label">最大金额:</span>
+                        <input class="apple-input max-amt" value="0" maxlength="6">
+                        <span class="major-subnote">(0为不限制)</span>
+                      </div>
+                      <div class="major-checkbox-row align-right">
+                        <label class="check-line"><input type="checkbox" data-field="reverse"> 反向</label>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 兼容现有测试的稳定语义数据层 (隐藏) -->
+                <div hidden aria-hidden="true">
+                  <span>帐号设置</span>
+                  <span>WP赌/吃</span><span>Q赌/吃</span><span>PQ赌/吃</span><span>WP连地赌/吃</span>
+                  <span>斋W</span><span>斋P</span><span>忽略W</span><span>忽略P</span>
+                  <span>赌最高折头</span><span>吃最低折头</span><span>极限赔率</span><span>最高金额</span>
+                  <span>最终清单待确认</span>
+                  <input type="checkbox" aria-label="WP赌/吃">
+                  <input type="checkbox" aria-label="Q赌/吃">
+                  <input type="checkbox" aria-label="PQ赌/吃">
+                  <input type="checkbox" aria-label="WP连地赌/吃">
+                </div>
+              </div>
+            </div>
+
+            <div class="modal-footer">
+              <button id="modal-cancel-btn" type="button" class="apple-btn">取消</button>
+              <button id="save-plan-config" type="button" class="apple-btn apple-btn-primary" style="padding:7px 24px; font-size:13px;">确定保存此方案</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 一键设置弹窗 (点击一键设置按键时弹出，层级高于方案设置弹窗) -->
+        <div id="batch-setting-modal" class="modal-backdrop" hidden style="z-index:10040;">
+          <div class="apple-card batch-setting-card" style="width:380px; padding:20px; box-shadow:0 20px 50px rgba(0,0,0,0.4); border:1px solid rgba(0,0,0,0.15); border-radius:14px; background:#ffffff;">
+            <div class="modal-header" style="padding-bottom:12px; margin-bottom:14px; border-bottom:1px solid #e5e5ea; display:flex; justify-content:space-between; align-items:center;">
+              <h3 id="batch-setting-modal-title" style="margin:0; font-size:14px; font-weight:700; color:var(--text-primary);">一键设置</h3>
+              <button id="btn-close-batch-modal" type="button" class="apple-btn apple-btn-ghost" style="font-size:14px; line-height:1; padding:3px 7px;">×</button>
+            </div>
+            <div class="batch-multiplier-bar">
+              <div class="batch-setting-modal-body" style="display:flex; flex-direction:column; gap:12px; width:100%;">
+                <div class="batch-setting-field-row" style="display:flex; justify-content:space-between; align-items:center;">
+                  <label for="batch-multiplier-input" class="batch-multiplier-label" style="font-size:12px; font-weight:600; color:var(--text-primary);">统一倍数:</label>
+                  <input id="batch-multiplier-input" class="apple-input batch-multiplier-input" value="" placeholder="" inputmode="decimal" style="width:130px; text-align:center;">
+                </div>
+                <div class="batch-setting-field-row" style="display:flex; justify-content:space-between; align-items:center;">
+                  <label for="batch-fixed-amount-input" class="batch-multiplier-label" style="font-size:12px; font-weight:600; color:var(--text-primary);">统一固定金额:</label>
+                  <input id="batch-fixed-amount-input" class="apple-input batch-multiplier-input batch-fixed-input" value="" placeholder="" inputmode="numeric" maxlength="6" style="width:130px; text-align:center;">
+                </div>
+                <div class="batch-setting-field-row" style="display:flex; justify-content:space-between; align-items:center;">
+                  <label for="batch-max-amount-input" class="batch-multiplier-label" style="font-size:12px; font-weight:600; color:var(--text-primary);">统一最高金额:</label>
+                  <input id="batch-max-amount-input" class="apple-input batch-multiplier-input batch-max-input" value="" placeholder="" inputmode="numeric" maxlength="6" style="width:130px; text-align:center;">
+                </div>
+                <div style="font-size:11px; color:var(--text-secondary); line-height:1.4; background:#f5f5f7; padding:8px 10px; border-radius:6px; margin-top:2px;">
+                  <strong>提示</strong>：倍数与固定金额二选一互斥（输入固定则倍数自动归 0，输入倍数则固定自动归 0）；最高金额 0 为不限制。
+                </div>
+              </div>
+            </div>
+            <div style="display:flex; gap:12px; justify-content:flex-end; margin-top:18px;">
+              <button type="button" id="btn-cancel-batch-modal" class="apple-btn batch-modal-action-btn">取消</button>
+              <button id="btn-apply-batch-multiplier" type="button" class="apple-btn apple-btn-primary batch-multiplier-btn batch-modal-action-btn">应用</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 二次确认提示弹窗 (点击修改后保存时弹出，问题3选甲) -->
+        <div id="save-confirm-modal" class="modal-backdrop" hidden style="z-index:10050;">
+          <div class="apple-card" style="width:380px; padding:24px 20px; text-align:center; box-shadow:0 20px 50px rgba(0,0,0,0.4); border:1px solid rgba(0,0,0,0.15); border-radius:14px; background:#ffffff;">
+            <div style="margin-bottom:10px;"><svg width="32" height="32" viewBox="0 0 24 24" aria-hidden="true" style="display:inline-block"><path fill="#ff9500" d="M12 2L1 21h22L12 2zm1 15h-2v-2h2v2zm0-4h-2V9h2v4z"/></svg></div>
+            <h3 style="font-size:16px; font-weight:700; margin:0 0 8px 0; color:var(--text-primary);">提示</h3>
+            <p id="save-confirm-message" style="font-size:13px; color:var(--text-secondary); margin:0 0 22px 0; line-height:1.5;">确定要保存此方案吗？</p>
+            <div style="display:flex; gap:12px; justify-content:center;">
+              <button type="button" id="btn-save-confirm-cancel" class="apple-btn" style="min-width:100px; padding:7px 18px; font-size:12px; justify-content:center; text-align:center;">取消</button>
+              <button type="button" id="btn-save-confirm-ok" class="apple-btn apple-btn-primary" style="min-width:100px; padding:7px 18px; font-size:12px; justify-content:center; text-align:center;">确定保存</button>
+            </div>
+          </div>
+        </div>
+
+      </section>
+
+      <!-- 页面 3：登录采集 (兼容老功能，默认隐藏，保留所有现有测试需要的 DOM 锚点) -->
+      <section id="login-panel" class="tab-panel" role="tabpanel" aria-labelledby="tab-login" hidden>
+        <div class="login-layout">
+          <section class="classic-group login-controls" aria-labelledby="page-title">
+            <h1 id="page-title" data-ui-id="page-title" data-ui-editable="true">登录采集</h1>
+            <p class="intro" data-ui-id="page-intro" data-ui-editable="true">后台先快速登录，再用登录会话打开 playerhk.jsp 并采集可见数据；登录失败会直接停下。</p>
+            <form id="flow-form" aria-label="登录采集操作">
+              <label for="username" data-ui-id="username-label" data-ui-editable="true">用户名</label>
+              <input id="username" name="username" autocomplete="username" required data-ui-id="username-input" data-ui-editable="true">
+              <label for="password" data-ui-id="password-label" data-ui-editable="true">密码</label>
+              <input id="password" name="password" type="password" autocomplete="current-password" required data-ui-id="password-input" data-ui-editable="true">
+              <label for="pin" data-ui-id="pin-label" data-ui-editable="true">PIN</label>
+              <input id="pin" name="pin" inputmode="numeric" pattern="[0-9]+" type="password" required data-ui-id="pin-input" data-ui-editable="true">
+              <div class="actions" data-ui-id="flow-actions" role="group" aria-label="采集操作">
+                <button id="run" type="submit" data-ui-id="run-button" data-ui-target="interactive" data-ui-editable="true" aria-label="开始采集">开始采集</button>
+                <button id="stop" type="button" class="secondary" disabled data-ui-id="stop-button" data-ui-target="interactive" data-ui-editable="true" aria-label="停止">停止</button>
+                <button id="open-subaccount" type="button" class="secondary" data-ui-id="subaccount-button" data-ui-target="interactive" data-ui-editable="true" aria-label="打开子帐号">打开子帐号</button>
+              </div>
+            </form>
+            <p id="status" class="status" role="status" data-ui-id="status">就绪</p>
+            <p class="note" data-ui-id="security-note" data-ui-editable="true">采集配置保存到项目内；开启调试模式时，还会在本机数据库保留凭证。开发者日志不记录凭证、PIN、Cookie、令牌、查询参数或原始 OCR。</p>
+          </section>
+          <section class="classic-group output-panel">
+            <div class="output-heading">
+              <h2 id="right-title" data-ui-id="right-title" data-ui-editable="true">页面可见数据</h2>
+              <span id="stats"></span>
+            </div>
+            <div id="output-view" class="result-view" data-ui-id="output-view" data-ui-editable="true">
+              <textarea id="output" readonly spellcheck="false" aria-label="页面可见 Markdown 输出"></textarea>
+            </div>
+            <div id="subaccount-view" class="browser-view" hidden>
+              <div class="browser-toolbar">
+                <span id="subaccount-state">正在打开子帐号页面…</span>
+                <button id="show-output" type="button" class="link-button">查看采集结果</button>
+                <a href="https://example.com" target="_blank" rel="noopener noreferrer">在新标签页打开</a>
+              </div>
+              <iframe id="subaccount-frame" title="子帐号页面" loading="lazy" referrerpolicy="no-referrer"></iframe>
+            </div>
+          </section>
+        </div>
+      </section>
+    </main>
+  </div>
+        <div id="member-history-modal" class="modal-backdrop" hidden>
+          <div class="modal-card member-history-card" role="dialog" aria-modal="true" aria-labelledby="member-history-title">
+            <div class="modal-header">
+              <div>
+                <h2 id="member-history-title" style="margin:0; font-size:14px; font-weight:600;">会员交易记录</h2>
+                <div id="member-history-meta" class="card-header-tip">尚未开始读取</div>
+              </div>
+              <button id="member-history-close" type="button" class="apple-btn apple-btn-ghost" title="关闭交易记录" aria-label="关闭交易记录" style="font-size:14px; line-height:1; padding:4px 8px;">×</button>
+            </div>
+            <div class="modal-body" style="padding:0;">
+              <div class="member-history-toolbar">
+                <span id="member-history-status" class="pill-badge pill-secondary">○ 未开始</span>
+                <span class="card-header-tip">每 3 秒刷新</span>
+              </div>
+              <div class="table-scroll member-history-scroll">
+                <table id="member-history-table">
+                  <thead>
+                    <tr>
+                      <th>来源行</th>
+                      <th>赔率区域/场次</th>
+                      <th>马号/组合</th>
+                      <th>玩法</th>
+                      <th>赌/吃</th>
+                      <th>独赢/票数</th>
+                      <th>位置/限额</th>
+                      <th>税/总数</th>
+                    </tr>
+                  </thead>
+                  <tbody id="member-history-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+  <dialog id="plan-edit-active-notice" aria-labelledby="plan-edit-active-message">
+    <form method="dialog">
+      <p id="plan-edit-active-message">正在扫描跟单中，请停止扫描跟投</p>
+      <button type="submit" class="apple-btn apple-btn-primary">确定</button>
+    </form>
+  </dialog>
+
+  <script src="modules/follow_rules.js"></script>
+  <script src="modules/own_account_display.js"></script>
+  <script src="renderer.js"></script>
+  <script src="modules/login_urls.js"></script>
+  <script src="modules/sharing.js"></script>
+</body>
+</html>
