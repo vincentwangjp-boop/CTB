@@ -14,6 +14,7 @@ const http2 = require("node:http2");
 const { URL } = require("node:url");
 const { parseDirectReceipt } = require("./direct_receipt");
 const { validUserAgent, DEFAULT_USER_AGENT } = require("./session_identity");
+const { isChromeNetAvailable, chromeRequest } = require("./chrome_http");
 
 // 网站支持 HTTP/2（ALPN h2），且 HTTP/1.1 每次响应都是 Connection: close。
 // 因此每个来源保留一条 h2 常驻会话：后续请求不再重复 TCP+TLS 握手（约省 120~300ms/笔）。
@@ -464,7 +465,84 @@ function submitOnce(params, cookieHeader, timeoutMs = 8000) {
         }
       }
 
-      // 2) HTTP/1.1 回退（原有行为）
+      // 1.5) Electron 真 Chrome 网络引擎通道（生产默认优先：统一真 Chrome TLS 指纹 + 自动 HTTP/2 + 自动解压）
+      if (params.http2 !== true && isChromeNetAvailable() && !settled) {
+        if (typeof params.canSubmit === "function" && !params.canSubmit()) {
+          return finish({ ok: false, status: "failed", confirmedNotSubmitted: true, reason: "plan_stopped" });
+        }
+        const fullUrl = `${parsedUrl.origin}${currentPath}`;
+        const cr = await chromeRequest({
+          url: fullUrl,
+          method: "GET",
+          headers: requestHeaders,
+          timeoutMs,
+          maxBytes: 30000,
+          onDispatched: markDispatched,
+        });
+        if (settled) return;
+        if (cr.error === "timeout" || cr.reason === "timeout") {
+          return finish({ ok: false, status: "unknown", error: "底层投注请求超时，结果待核对", reason: "timeout" });
+        }
+        if (!cr.ok && !cr.statusCode) {
+          return finish({ ok: false, status: "unknown", error: `底层网络请求异常: ${cr.error || "未知错误"}`, reason: cr.reason || "network_error" });
+        }
+        const statusCode = cr.statusCode || 0;
+        if (businessRequest) businessRequest.httpStatus = statusCode || null;
+        if (typeof params.onSetCookies === "function" && Array.isArray(cr.setCookies) && cr.setCookies.length > 0) {
+          try { params.onSetCookies(cr.setCookies); } catch (_) {}
+        }
+        if (statusCode === 404 || statusCode === 405) {
+          return finish({ ok: false, status: "unknown", reason: "http_status_unconfirmed", httpStatus: statusCode });
+        }
+        if (statusCode >= 300 && statusCode < 400 && cr.location) {
+          const loc = String(cr.location || "").toLowerCase();
+          if (loc.includes("login") || loc.includes("validate_pin") || loc === "/" || loc === `${parsedUrl.origin.toLowerCase()}/`) {
+            return finish({
+              ok: false,
+              status: "unknown",
+              error: "跟单账号会话已失效，请重新登录跟单账号",
+              reason: "session_expired",
+              httpStatus: statusCode,
+            });
+          }
+        }
+        if (cr.truncated) {
+          return finish({ ok: false, status: "unknown", reason: "response_too_large", httpStatus: statusCode });
+        }
+        if (!cr.ok) {
+          return finish({ ok: false, status: "unknown", reason: cr.reason || "response_incomplete", httpStatus: statusCode });
+        }
+        businessComplete = true;
+        const buffer = cr.body || Buffer.alloc(0);
+        let body = "";
+        const contentType = String((cr.headers && (cr.headers["content-type"] || cr.headers["Content-Type"])) || "").toLowerCase();
+        const isGbkHeader = /gbk|gb2312|gb18030/i.test(contentType);
+        if (isGbkHeader) {
+          try { body = new TextDecoder("gbk").decode(buffer); } catch (_) { body = buffer.toString("utf8"); }
+        } else {
+          const utf8 = buffer.toString("utf8");
+          if (utf8.includes("\ufffd") || /charset=["']?(?:gbk|gb2312|gb18030)/i.test(utf8)
+            || (!utf8.includes("证实") && !utf8.includes("證實") && !utf8.includes("成功") && !utf8.includes("交易")
+                && (buffer.includes(0xd6) && buffer.includes(0xa4) || buffer.includes(0xb4) && buffer.includes(0xcb)))) {
+            try {
+              const gbk = new TextDecoder("gbk").decode(buffer);
+              body = (gbk.includes("证实") || gbk.includes("證實") || gbk.includes("彩票") || gbk.includes("成功") || gbk.includes("交易")) ? gbk : utf8;
+            } catch (_) {
+              body = utf8;
+            }
+          } else {
+            body = utf8;
+          }
+        }
+        if (businessRequest) { businessBody = body.slice(0, 30000); businessTruncated = body.length > 30000; }
+        if (!body || !body.trim()) return finish({ ok: false, status: "unknown", reason: "empty_response", httpStatus: statusCode });
+        const result = parseDirectReceipt(body, statusCode, reverse ? "bookings" : "bets",
+          { deliveryOnly: params.deliveryOnly === true, orderDetails });
+        return finish({ ...result, race: raceStr, play: inRunning ? RaceIdentity.phasePlay(rawPlay, cleanPlay) : cleanPlay, horses: cleanedHorses, amount, reverse,
+          venue: params.venue || "", directProtocol: true, httpStatus: statusCode });
+      }
+
+      // 2) HTTP/1.1 回退（非 Electron 单元测试环境）
       const req = client.request(options, (res) => handleResponse(res, res.statusCode || 0));
       req.once("finish", markDispatched);
       req.on("error", (err) => {

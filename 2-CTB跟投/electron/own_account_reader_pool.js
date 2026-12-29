@@ -28,7 +28,9 @@ class OwnAccountReaderPool {
         || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || !["baseline", "display", "review", "recovery"].includes(purpose)) {
         return Promise.resolve(failed());
       }
-      key = JSON.stringify([path.resolve(cwd), pythonCommand, origin, account, purpose, sessionDirectory || ""]);
+      // 同账号/同站点合并为单一有序队列（不再按 purpose 拆成多个并发 Python 进程轰炸同一张通行证），
+      // 且 baseline/review/recovery 高优插队在 display 之前，确保绝不拖慢下单基线与复核。
+      key = JSON.stringify([path.resolve(cwd), pythonCommand, origin, account, sessionDirectory || ""]);
       request = { origin, account, sessionDirectory: sessionDirectory || path.join(cwd, "logs", "sessions"),
         ...(market ? { market: { raceDate: market.raceDate, raceType: market.raceType, venue: market.venue, play: market.play } } : {}) };
       deadline = this.now() + timeoutMs;
@@ -53,7 +55,8 @@ class OwnAccountReaderPool {
       }
       if (worker.ended) { resolve(failed()); return; }
       clearTimeout(worker.idleTimer);
-      const task = { request, deadline };
+      const priority = purpose === "display" ? 1 : 0;
+      const task = { request, deadline, priority };
       task.resolve = result => {
         clearTimeout(task.timer);
         signal?.removeEventListener("abort", cancel);
@@ -71,7 +74,13 @@ class OwnAccountReaderPool {
       // The caller's budget includes waiting in this account's lane. Expiring
       // a queued read must not kill an unrelated read that is still active.
       task.timer = setTimeout(cancel, Math.max(0, deadline - this.now()));
-      worker.queue.push(task);
+      if (task.priority === 0) {
+        const firstLow = worker.queue.findIndex(item => item.priority > 0);
+        if (firstLow >= 0) worker.queue.splice(firstLow, 0, task);
+        else worker.queue.push(task);
+      } else {
+        worker.queue.push(task);
+      }
       signal?.addEventListener("abort", cancel, { once: true });
       if (signal?.aborted) cancel();
       this._next(worker);

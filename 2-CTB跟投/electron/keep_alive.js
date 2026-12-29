@@ -7,6 +7,7 @@ const https = require("node:https");
 const { URL } = require("node:url");
 const { createHash, randomBytes } = require("node:crypto");
 const { fetchFollowAccountPnl, parseDatastorePnl } = require("./follow_pnl");
+const { isChromeNetAvailable, chromeRequest } = require("./chrome_http");
 
 const PROBE_REASONS = new Set([
   "session_active", "redirect", "redirect_to_login", "shield_detected", "kicked_out_detected",
@@ -229,20 +230,109 @@ function sendKeepAliveProbe(targetUrl, cookieHeader, { userAgent, touchActivity 
         ? (touchActivity ? memberActivityPath : "/datastore")
         : (parsed.pathname && parsed.pathname !== "/" ? parsed.pathname : "/subacc.jsp");
 
+      const probeHeaders = {
+        "User-Agent": validUserAgent(userAgent) ? userAgent : DEFAULT_USER_AGENT,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+        "Cache-Control": "no-cache",
+        "Referer": isMemberPlayer ? `${parsed.origin}/playerhk.jsp` : `${parsed.origin}/`,
+        "Cookie": cookieHeader,
+      };
+
+      const evaluateBodyResult = (statusCode, body, truncated, setCookies) => {
+        const lowerBody = body.toLowerCase();
+        const isBusinessPage = lowerBody.includes("subaccount") || lowerBody.includes("tree_pt.js") || lowerBody.includes("member_tree") || lowerBody.includes("playerhk") || lowerBody.includes("vrttrans") || lowerBody.includes("select.jsp") || lowerBody.includes("main_txn");
+        const hasLoginField = lowerBody.includes('id="uid2"') || lowerBody.includes('name="uid2"');
+        const hasLoginLink = !isBusinessPage && lowerBody.includes("login.jsp");
+        const hasLoginBox = hasLoginField || hasLoginLink;
+        const hasShield = !isBusinessPage && (lowerBody.includes("_incapsula_resource") || lowerBody.includes("incident id") || lowerBody.includes("pardon our interruption"));
+        const hasLogoutReference = !isBusinessPage && lowerBody.includes("top.logout");
+        const hasKickNotice = lowerBody.includes("别处登录") || lowerBody.includes("请重新登录") || lowerBody.includes("kick_out");
+        const hasKickedOut = hasLogoutReference || hasKickNotice;
+        const isExpired = hasLoginBox || hasKickedOut;
+        const evidence = [];
+        if (isBusinessPage) evidence.push("business_page");
+        if (hasLoginField) evidence.push("login_field");
+        if (hasLoginLink) evidence.push("login_link");
+        if (hasShield) evidence.push("shield_marker");
+        if (hasLogoutReference) evidence.push("logout_reference");
+        if (hasKickNotice) evidence.push("kick_notice");
+        if (truncated) evidence.push("truncated");
+
+        const parsedPnl = (isMemberPlayer && !touchActivity && statusCode === 200 && !isExpired && !hasShield)
+          ? parseDatastorePnl(body)
+          : null;
+
+        finish({
+          ok: statusCode === 200 && !isExpired && !hasShield,
+          status: statusCode,
+          isExpired,
+          detail: hasShield
+            ? "shield_detected"
+            : isExpired
+            ? (hasKickedOut ? "kicked_out_detected" : "login_form_detected")
+            : "session_active",
+          count: body.length,
+          evidence,
+          setCookies,
+          ...(parsedPnl && parsedPnl.ok ? { pnl: parsedPnl.pnl } : {}),
+        });
+      };
+
+      if (isChromeNetAvailable()) {
+        chromeRequest({
+          url: `${parsed.origin}${pathname}`,
+          method: "GET",
+          headers: probeHeaders,
+          timeoutMs: 10000,
+          maxBytes: touchActivity ? 512000 : 24000,
+        }).then((cr) => {
+          if (cr.error === "timeout" || cr.reason === "timeout") {
+            return finish({ ok: false, status: 0, isExpired: false, detail: "timeout" });
+          }
+          if (!cr.ok && !cr.statusCode) {
+            return finish({ ok: false, status: 0, isExpired: false, detail: cr.error || "network_error" });
+          }
+          const statusCode = cr.statusCode || 0;
+          const location = String(cr.location || "").toLowerCase();
+          if ([301, 302, 303, 307, 308].includes(statusCode)) {
+            const rawLocation = String(cr.location || "").trim();
+            const safeLocation = rawLocation
+              .replace(/;jsessionid=[^?#]*/ig, "")
+              .replace(/\?.*$/, "")
+              .slice(0, 120);
+            const safeProbePath = String(pathname || "").replace(/\?.*$/, "").slice(0, 80);
+            const isToLogin = isRedirectToLogin(location, targetUrl);
+            return finish({
+              ok: !isToLogin,
+              status: statusCode,
+              isExpired: isToLogin,
+              detail: isToLogin ? "redirect_to_login" : "redirect",
+              location: safeLocation,
+              probePath: safeProbePath,
+              evidence: ["redirect"],
+            });
+          }
+          if (!cr.ok && !cr.truncated) {
+            return finish({ ok: false, status: statusCode, isExpired: false, detail: "response_error" });
+          }
+          const fullText = (cr.body || Buffer.alloc(0)).toString("utf8");
+          const truncated = Boolean(cr.truncated || fullText.length > 20000);
+          const body = fullText.length > 20000 ? fullText.slice(0, 20000) : fullText;
+          evaluateBodyResult(statusCode, body, truncated, cr.setCookies || []);
+        }).catch((err) => {
+          finish({ ok: false, status: 0, isExpired: false, detail: err?.message || "network_error" });
+        });
+        return;
+      }
+
       const options = {
         protocol: parsed.protocol,
         hostname: parsed.hostname,
         port: parsed.port || (isHttps ? 443 : 80),
         path: pathname,
         method: "GET",
-        headers: {
-          "User-Agent": validUserAgent(userAgent) ? userAgent : DEFAULT_USER_AGENT,
-          "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-          "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-          "Cache-Control": "no-cache",
-          "Referer": isMemberPlayer ? `${parsed.origin}/playerhk.jsp` : `${parsed.origin}/`,
-          "Cookie": cookieHeader,
-        },
+        headers: probeHeaders,
         timeout: 10000,
       };
 

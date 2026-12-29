@@ -3,6 +3,7 @@ const http = require("node:http");
 const https = require("node:https");
 const zlib = require("node:zlib");
 const { validUserAgent, DEFAULT_USER_AGENT } = require("./session_identity");
+const { isChromeNetAvailable, chromeRequest } = require("./chrome_http");
 const httpKeepAliveAgent = new http.Agent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 16, maxFreeSockets: 8 });
 const httpsKeepAliveAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 16, maxFreeSockets: 8 });
 // 主页面回退冷却（60秒）：避免 /datastore 偶发抖动时每 10 秒回退拉整页 /playerhk.jsp 撞上每小时 30 次频控红线
@@ -114,6 +115,34 @@ async function fetchFollowAccountPnl(targetUrl, cookieHeader, { account, timeout
   const blocked = url => /(?:login|validate_pin|logout|verifypin|brequest)/i.test(url.pathname);
   const loginForm = /(?:name|id)\s*=\s*["'](?:uid2|pass2|valid)["']/i;
   function readPage(url, remaining, referer) {
+    if (isChromeNetAvailable()) {
+      return chromeRequest({
+        url: url.href,
+        method: "GET",
+        headers: {
+          Cookie: cookieHeader,
+          Referer: referer,
+          "User-Agent": agent,
+          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+          "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+          "Cache-Control": "no-cache",
+        },
+        timeoutMs: remaining,
+        maxBytes: 512000,
+      }).then((cr) => {
+        if (cr.error === "timeout" || cr.reason === "timeout") return { ok: false, error: "timeout" };
+        if (!cr.ok && !cr.statusCode) return { ok: false, error: "network_error" };
+        const status = cr.statusCode || 0;
+        if ([301, 302, 303, 307, 308].includes(status) && cr.location) {
+          return { redirect: cr.location };
+        }
+        if (status === 401) return { ok: false, error: "session_expired" };
+        if (status !== 200) return { ok: false, error: "http_read_failed" };
+        if (cr.truncated) return { ok: false, error: "response_too_large" };
+        if (!cr.ok) return { ok: false, error: "incomplete_response" };
+        return { html: (cr.body || Buffer.alloc(0)).toString("utf8"), setCookies: cr.setCookies || [] };
+      }).catch(() => ({ ok: false, error: "network_error" }));
+    }
     return new Promise(resolve => {
       let settled = false, timer, req;
       const finish = value => { if (!settled) { settled = true; clearTimeout(timer); resolve(value); } };

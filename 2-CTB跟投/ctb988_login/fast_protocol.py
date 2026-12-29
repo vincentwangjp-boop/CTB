@@ -149,6 +149,99 @@ class FastProtocolSession:
         self._curl_session = None
         self._curl_disabled = False
 
+    def _bridge_enabled(self) -> bool:
+        return bool(os.environ.get("CTB988_CHROME_BRIDGE_URL") and os.environ.get("CTB988_CHROME_BRIDGE_TOKEN"))
+
+    def _absorb_set_cookie_headers(self, set_cookies, request_url: str) -> None:
+        if not set_cookies:
+            return
+        from http.cookies import SimpleCookie
+        parsed = urllib.parse.urlsplit(request_url)
+        req_host = (parsed.hostname or "").lower()
+        for raw in set_cookies:
+            if not raw:
+                continue
+            try:
+                sc = SimpleCookie()
+                sc.load(str(raw))
+                for name, morsel in sc.items():
+                    if not name:
+                        continue
+                    raw_domain = (morsel["domain"] or "").strip()
+                    c_domain = raw_domain or req_host
+                    c_path = (morsel["path"] or "").strip() or "/"
+                    c_secure = bool(morsel["secure"])
+                    self.cookie_jar.set_cookie(http.cookiejar.Cookie(
+                        0, name, morsel.value, None, False,
+                        c_domain, bool(raw_domain), c_domain.startswith("."),
+                        c_path, True, c_secure, None, False, None, None, {}
+                    ))
+            except Exception:
+                continue
+
+    def _bridge_request(self, method: str, url: str, headers, data=None):
+        import base64
+        import json as _json
+        bridge_url = os.environ.get("CTB988_CHROME_BRIDGE_URL", "")
+        bridge_token = os.environ.get("CTB988_CHROME_BRIDGE_TOKEN", "")
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        current_url, current_method, current_data = url, method, data
+        self._blocked_redirect = False
+        last_status = 0
+        last_content = b""
+        with _http_timing(method, url):
+            for _hop in range(6):
+                req_headers = dict(headers or {})
+                cookie = self._cookie_header(current_url)
+                if cookie:
+                    req_headers["Cookie"] = cookie
+                payload = {
+                    "url": current_url,
+                    "method": current_method,
+                    "headers": req_headers,
+                    "timeoutMs": int(max(1000, min(30000, float(self.timeout or 15.0) * 1000))),
+                }
+                if current_data is not None:
+                    raw_bytes = current_data if isinstance(current_data, (bytes, bytearray)) else str(current_data).encode("utf-8")
+                    payload["bodyBase64"] = base64.b64encode(bytes(raw_bytes)).decode("ascii")
+                bridge_req = urllib.request.Request(
+                    bridge_url,
+                    data=_json.dumps(payload).encode("utf-8"),
+                    headers={
+                        "Content-Type": "application/json",
+                        "X-Bridge-Token": bridge_token,
+                    },
+                    method="POST",
+                )
+                with opener.open(bridge_req, timeout=max(5.0, float(self.timeout or 15.0) + 2.0)) as bresp:
+                    res_obj = _json.loads(bresp.read().decode("utf-8"))
+                if not res_obj.get("ok") and not res_obj.get("statusCode"):
+                    raise RuntimeError(res_obj.get("error") or res_obj.get("reason") or "bridge_failed")
+                self._absorb_set_cookie_headers(res_obj.get("setCookies") or [], current_url)
+                status = int(res_obj.get("statusCode") or 0)
+                location = str(res_obj.get("location") or "").strip()
+                last_status = status
+                last_content = base64.b64decode(res_obj.get("bodyBase64") or "") if res_obj.get("bodyBase64") else b""
+                if status in (301, 302, 303, 307, 308) and location:
+                    target = urllib.parse.urljoin(current_url, location)
+                    nav = self.__dict__.get("_business_navigation")
+                    if nav is not None:
+                        try:
+                            nav.reserve(target)
+                        except Exception:
+                            self._blocked_redirect = True
+                            return self._remember_response(0, b"", url)
+                    if urllib.parse.urlsplit(target)[:2] == urllib.parse.urlsplit(url)[:2]:
+                        current_url = target
+                        if status == 303:
+                            current_method, current_data = "GET", None
+                        continue
+                    self._blocked_redirect = True
+                    return self._remember_response(0, b"", url)
+                break
+        self.last_url = current_url
+        return self._remember_response(last_status, last_content, self.last_url)
+
     def _curl_enabled(self) -> bool:
         if self._curl_disabled:
             return False
@@ -199,8 +292,11 @@ class FastProtocolSession:
     def _curl_request(self, method: str, url: str, headers, data=None):
         import curl_cffi.requests as curl_requests
         if self._curl_session is None:
-            impersonate = os.environ.get("CTB988_CURL_IMPERSONATE", "chrome124")
-            self._curl_session = curl_requests.Session(impersonate=impersonate)
+            impersonate = os.environ.get("CTB988_CURL_IMPERSONATE", "chrome133")
+            try:
+                self._curl_session = curl_requests.Session(impersonate=impersonate)
+            except Exception:
+                self._curl_session = curl_requests.Session(impersonate="chrome124")
         request_headers = dict(headers or {})
         cookie = self._cookie_header(url)
         if cookie:
@@ -313,6 +409,13 @@ class FastProtocolSession:
         if headers:
             req_headers.update(headers)
 
+        if self._bridge_enabled():
+            try:
+                return self._bridge_request("GET", url, req_headers)
+            except Exception as error:
+                self._last_http_error = f"bridge:{type(error).__name__}:{str(error)[:80]}"
+                logger.warning("event=fast_protocol_bridge_get_failed error=%s", type(error).__name__)
+
         if self._curl_enabled():
             try:
                 return self._curl_request("GET", url, req_headers)
@@ -352,6 +455,12 @@ class FastProtocolSession:
         }
         if headers:
             req_headers.update(headers)
+
+        if self._bridge_enabled():
+            try:
+                return self._bridge_request("POST", url, req_headers, data=encoded_data)
+            except Exception as error:
+                logger.warning("event=fast_protocol_bridge_post_failed error=%s", type(error).__name__)
 
         if self._curl_enabled():
             try:

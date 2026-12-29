@@ -30,6 +30,7 @@ const { loadUpdateConfig, checkForUpdate, runStartupUpdateCheck, setRuntimeClien
 const { recordRuntimeError, uploadFaultLogs, installGlobalFaultHooks, reportAutoFault, maybeAutoUploadFollowEvent } = require("./log_uploader");
 const { computeAutoZoomFactor, attachAdaptiveZoom } = require("./display_zoom");
 const { readSessionUserAgent } = require("./session_identity");
+const { startChromeBridge, stopChromeBridge } = require("./chrome_http");
 const { SessionKeepAliveManager, extractCookieHeaderFromStorageState, mergeSetCookiesIntoState, sendKeepAliveProbe, fetchFollowAccountPnl } = require("./keep_alive");
 const { directSubmitFollowBet } = require("./directBetClient");
 const { createBusinessReceiptSanitizer } = require("./business_receipt");
@@ -3160,6 +3161,9 @@ function updateSessionCookiesSync(filePath, setCookies, targetUrl, tag = "ck", s
 
 const pendingFollowPnlReads = new Map();
 const expiredFollowSessionVersions = new Map();
+// 下单期间读盈亏自动错峰：避免刚下完注 5 秒内与下单、读实投三路并发抢同一张通行证
+const lastBetDispatchAtByAccount = new Map();
+const PNL_AFTER_BET_COOLDOWN_MS = 5000;
 async function handleFetchFollowPnl(params) {
   if (!params || typeof params !== "object") {
     return { ok: false, error: "invalid_params" };
@@ -3211,6 +3215,15 @@ async function handleFetchFollowPnl(params) {
     }
   }
   const key = JSON.stringify([keepAliveKey, session.version]);
+  // 下单后 5 秒内错峰顺延读盈亏，避免与下单/读实投并发撞同一张通行证
+  const lastBetAt = lastBetDispatchAtByAccount.get(keepAliveKey) || 0;
+  if (!pendingFollowPnlReads.has(key) && lastBetAt > 0 && Date.now() - lastBetAt < PNL_AFTER_BET_COOLDOWN_MS) {
+    const deferredCached = keepAliveManager?.getLatestPnl?.(keepAliveKey, session.version, 60000);
+    if (deferredCached?.ok) {
+      return { ok: true, pnl: deferredCached.pnl, planName, username, origin: new URL(url).origin, deferred: true };
+    }
+    return { ok: false, error: "pnl_temporarily_unavailable", deferred: true, planName, username, origin: new URL(url).origin };
+  }
   // Only requests using the same account and session may share an in-flight read.
   if (!pendingFollowPnlReads.has(key)) {
     const task = fetchFollowAccountPnl(url, cookieHeader, { account: username, userAgent: typeof readSessionUserAgent === "function" ? readSessionUserAgent(session.file, url) : undefined })
@@ -3718,6 +3731,8 @@ async function sendFollowOrder(params, { canSubmit, amountConfirmation, delivery
     catch (_) { return { ok: false, status: "failed", confirmedNotSubmitted: true, reason: "business_receipt_unavailable" }; }
   }
   try {
+    const betAccountKey = (() => { try { return sharedAccountKey(url, username); } catch (_) { return ""; } })();
+    if (betAccountKey) lastBetDispatchAtByAccount.set(betAccountKey, Date.now());
     const directRes = await directSubmitFollowBet({
       userAgent: typeof readSessionUserAgent === "function" ? readSessionUserAgent(sessionPath, url) : undefined,
       url,
@@ -3739,6 +3754,10 @@ async function sendFollowOrder(params, { canSubmit, amountConfirmation, delivery
       onBusinessReceipt: sanitizeReceipt ? value => onBusinessReceipt(sanitizeReceipt(value)) : undefined,
       onBusinessReceiptFailure,
     }, cookieHeader, 8000);
+    try {
+      const betAccountKey = sharedAccountKey(url, username);
+      if (betAccountKey) lastBetDispatchAtByAccount.set(betAccountKey, Date.now());
+    } catch (_) {}
 
     if (sanitizeReceipt && typeof directRes?.error === "string") directRes.error = sanitizeReceipt.text(directRes.error);
     if (deliveryOnly) return directRes;
@@ -4202,6 +4221,7 @@ if (isElectronMain && isPrewarmDaemon) {
     });
 
     app.whenReady().then(() => {
+      try { startChromeBridge().catch(() => {}); } catch (_) {}
       installGlobalFaultHooks(app.getAppPath());
       try { typeof logFollow === "function" && logFollow("app_started", { mode: isSharedClient ? "shared" : "full" }); } catch (_) {}
       try {
@@ -4307,6 +4327,7 @@ if (isElectronMain && isPrewarmDaemon) {
     });
 
     app.on("before-quit", (event) => {
+      try { stopChromeBridge(); } catch (_) {}
       captchaService.close();
       warmBrowserService.close();
       loginService.close();
