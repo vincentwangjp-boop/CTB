@@ -2895,8 +2895,13 @@ function handleVerifyFollowLogin(event, params) {
             }
             return { ok: true, username, url, reused: true };
           }
-          if (!currentSessionExpired && (params.silent === true || hasOpenMemberWindow) && !probeRes.isExpired) {
-            return { ok: true, username, url, reused: true };
+          // 硬锁：只有网站明确返回 isExpired === true（跳登录页/登录框/被踢提示）才允许重登换证；
+          // 单纯网络超时、断网、httpStatus=0 或临时人机盾，一律保留现有通行证等待下次重试，绝不瞎重登顶掉会员窗口！
+          if (!probeRes.isExpired) {
+            if (!currentSessionExpired) {
+              return { ok: true, username, url, reused: true, transientProbe: true };
+            }
+            return { ok: false, error: probeRes.detail || probeRes.reason || "network_unavailable", retryable: true };
           }
           // 桌面独立 Chrome 窗口还开着时，重登前先从窗口反拉一次实时 Cookie 复核：若窗口本身仍在线，直接采纳窗口 Cookie 绝不重登顶窗！
           return (async () => {
@@ -2954,7 +2959,9 @@ function handleVerifyFollowLogin(event, params) {
             } catch (_) {}
             return doRealLogin();
           })();
-        }).catch(() => ((!currentSessionExpired && (params.silent === true || hasOpenMemberWindow)) ? { ok: true, username, url, reused: true } : doRealLogin()));
+        }).catch(() => (!currentSessionExpired
+          ? { ok: true, username, url, reused: true, transientProbe: true }
+          : { ok: false, error: "network_unavailable", retryable: true }));
       }
     }
     try { keepAliveManager?.unregister?.(keepAliveKey); } catch (_) {}
