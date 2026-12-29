@@ -2899,6 +2899,7 @@ function handleVerifyFollowLogin(event, params) {
           }
           // 桌面独立 Chrome 窗口还开着时，重登前先从窗口反拉一次实时 Cookie 复核：若窗口本身仍在线，直接采纳窗口 Cookie 绝不重登顶窗！
           return (async () => {
+            let windowPull = hasOpenMemberWindow && username ? "attempt" : "not_open";
             if (hasOpenMemberWindow && username) {
               try {
                 const pulled = await pullCookiesFromOpenStandaloneChrome({ cwd, url, username, planName, sessionPath: sharedFollowFile });
@@ -2922,13 +2923,34 @@ function handleVerifyFollowLogin(event, params) {
                       }
                       return { ok: true, username, url, reused: true, syncedFromWindow: true };
                     }
+                    windowPull = `reprobe_expired:${reProbe?.detail || reProbe?.reason || reProbe?.status || "unknown"}`;
+                  } else {
+                    windowPull = "no_cookie_header";
                   }
+                } else {
+                  windowPull = pulled?.ok ? `pull_not_alive:${pulled?.reason || "dead"}` : `pull_failed:${pulled?.error || pulled?.reason || "unknown"}`;
                 }
-              } catch (_) {}
+              } catch (_) {
+                windowPull = "pull_exception";
+              }
             }
             try { keepAliveManager?.unregister?.(keepAliveKey); } catch (_) {}
             try { pendingFollowVerifications._recentSuccessAt?.delete?.(keepAliveKey); } catch (_) {}
-            try { typeof logFollow === "function" && logFollow("follow_relogin_triggered", { plan: planName, reason: probeRes.detail || probeRes.reason || "session_expired", hasOpenMemberWindow }); } catch (_) {}
+            try {
+              typeof logFollow === "function" && logFollow("follow_relogin_triggered", {
+                plan: planName,
+                account: username,
+                source: url,
+                mode: "member",
+                reason: probeRes.detail || probeRes.reason || "session_expired",
+                httpStatus: probeRes.status,
+                probePath: probeRes.probePath || "/playerhk.jsp",
+                location: probeRes.location || "",
+                evidence: probeRes.evidence || [],
+                hasOpenMemberWindow,
+                windowPull,
+              });
+            } catch (_) {}
             return doRealLogin();
           })();
         }).catch(() => ((!currentSessionExpired && (params.silent === true || hasOpenMemberWindow)) ? { ok: true, username, url, reused: true } : doRealLogin()));
@@ -3105,6 +3127,16 @@ function updateSessionCookiesSync(filePath, setCookies, targetUrl, tag = "ck", s
       tmpPath = `${filePath}.${tag}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
       fs.writeFileSync(tmpPath, JSON.stringify(state), "utf8");
       fs.renameSync(tmpPath, filePath);
+      try {
+        if (typeof logFollow === "function") {
+          logFollow("session_cookie_rotated", {
+            plan: syncMeta?.planName || "",
+            account: syncMeta?.username || "",
+            source: tag,
+            action: "updated",
+          });
+        }
+      } catch (_) {}
       if (syncMeta && syncMeta.username && !isShuttingDown()) {
         syncCookiesToOpenStandaloneChrome({
           cwd: syncMeta.cwd,
@@ -3220,6 +3252,18 @@ async function handleFetchFollowPnl(params) {
       if (!verifyProbe || verifyProbe.isExpired !== true) {
         return { ok: false, error: "pnl_temporarily_unavailable", planName, username, origin: new URL(url).origin };
       }
+      try {
+        typeof logFollow === "function" && logFollow("pnl_session_expired_confirmed", {
+          plan: planName,
+          account: username,
+          source: url,
+          httpStatus: verifyProbe.status,
+          reason: verifyProbe.detail || "session_expired",
+          probePath: verifyProbe.probePath || "/playerhk.jsp",
+          location: verifyProbe.location || "",
+          evidence: verifyProbe.evidence || [],
+        });
+      } catch (_) {}
     } catch (_) {
       return { ok: false, error: "pnl_temporarily_unavailable", planName, username, origin: new URL(url).origin };
     }

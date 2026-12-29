@@ -11,6 +11,7 @@ const ALLOWED_FIELDS = new Set([
   "event", "plan", "raceDate", "raceType", "venue", "race", "play", "horses", "amount", "reverse",
   "status", "reason", "httpStatus", "matched", "attempts", "mode", "ok", "deliveryStatus",
   "source", "action", "count", "evidence", "account", "snippet",
+  "hasOpenMemberWindow", "location", "windowPull", "probePath",
 ]);
 // 即使出现在白名单里也绝不落盘的敏感词（双保险）。
 const SENSITIVE = /pass(word|wd)?|pwd|pin|coo?kie|token|auth|captcha|session|credential|secret/i;

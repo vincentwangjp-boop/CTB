@@ -253,12 +253,20 @@ function sendKeepAliveProbe(targetUrl, cookieHeader, { userAgent, touchActivity 
         // 若重定向至登录、PIN、根路径或包含 login.jsp，说明会话已被服务端强制注销
         if ([301, 302, 303, 307, 308].includes(statusCode)) {
           try { res.resume(); } catch (_) {}
+          const rawLocation = String(res.headers.location || "").trim();
+          const safeLocation = rawLocation
+            .replace(/;jsessionid=[^?#]*/ig, "")
+            .replace(/\?.*$/, "")
+            .slice(0, 120);
+          const safeProbePath = String(pathname || "").replace(/\?.*$/, "").slice(0, 80);
           const isToLogin = isRedirectToLogin(location, targetUrl);
           return finish({
             ok: !isToLogin,
             status: statusCode,
             isExpired: isToLogin,
             detail: isToLogin ? "redirect_to_login" : "redirect",
+            location: safeLocation,
+            probePath: safeProbePath,
             evidence: ["redirect"],
           });
         }
