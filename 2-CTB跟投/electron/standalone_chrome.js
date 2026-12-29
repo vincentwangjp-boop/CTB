@@ -654,6 +654,13 @@ function isLoginOrBlankUrl(urlStr) {
   ) {
     return true;
   }
+  // 网站踢线常直接 302 到站点根路径 /（如 https://www.ctb288.net/），无 login.jsp 字样也属于登录首页
+  try {
+    const parsed = new URL(u);
+    if ((parsed.pathname === "/" || parsed.pathname === "") && !parsed.search.includes("race_type")) {
+      return true;
+    }
+  } catch (_) {}
   return false;
 }
 
@@ -870,6 +877,54 @@ async function syncCookiesToOpenStandaloneChrome({
   } finally {
     try { cdp?.close(); } catch (_) {}
   }
+}
+
+const lastWindowHealAt = new Map();
+const WINDOW_HEAL_COOLDOWN_MS = 20 * 1000;
+
+/**
+ * 纯本机零网站负担巡查：如果桌面独立会员窗口正开着，且地址栏已退回登录页（含根路径 /），
+ * 用本地已确认存活的最新通行证静默注入并自动跳回盘面页；正在正常看盘时绝不刷新、绝不打扰。
+ */
+async function healOpenStandaloneChromeIfAtLogin({
+  cwd,
+  url,
+  username,
+  planName = "方案",
+  sessionPath,
+  profileRoot,
+} = {}) {
+  if (!sessionPath || !username || !fs.existsSync(sessionPath)) {
+    return { ok: false, healed: false, reason: "no_session" };
+  }
+  if (!isStandaloneMemberWindowAlive({ cwd, url, username, planName, profileRoot })) {
+    return { ok: true, healed: false, reason: "window_not_open" };
+  }
+  const profileDir = getMemberProfileDir({ cwd, url, username, planName, profileRoot });
+  const now = Date.now();
+  const lastAt = lastWindowHealAt.get(profileDir) || 0;
+  if (now - lastAt < WINDOW_HEAL_COOLDOWN_MS) {
+    return { ok: true, healed: false, reason: "cooldown" };
+  }
+  const probed = await probeOpenStandaloneChrome(profileDir);
+  if (!probed.open || probed.pages.length === 0) {
+    return { ok: true, healed: false, reason: "window_not_open" };
+  }
+  const primaryPage = probed.pages[0];
+  if (!isLoginOrBlankUrl(primaryPage.url)) {
+    return { ok: true, healed: false, reason: "already_on_business_page" };
+  }
+  lastWindowHealAt.set(profileDir, now);
+  const res = await syncCookiesToOpenStandaloneChrome({
+    cwd,
+    url,
+    username,
+    planName,
+    sessionPath,
+    profileRoot,
+    refreshCookiesOnly: false,
+  });
+  return { ok: Boolean(res?.ok), healed: Boolean(res?.ok && res?.navigatedBack), reason: res?.reason || (res?.navigatedBack ? "healed_back_to_board" : "synced") };
 }
 
 async function pullCookiesFromOpenStandaloneChrome({
@@ -1340,7 +1395,9 @@ module.exports = {
   loadNormalizedCdpCookies,
   openStandaloneMemberChrome,
   syncCookiesToOpenStandaloneChrome,
+  healOpenStandaloneChromeIfAtLogin,
   pullCookiesFromOpenStandaloneChrome,
   isStandaloneMemberWindowAlive,
   probeOpenStandaloneChrome,
+  isLoginOrBlankUrl,
 };

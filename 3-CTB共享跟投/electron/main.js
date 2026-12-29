@@ -45,6 +45,7 @@ const { createReadOnlyFollowDisplay } = require('./follow_display_read');
 const {
   openStandaloneMemberChrome,
   syncCookiesToOpenStandaloneChrome,
+  healOpenStandaloneChromeIfAtLogin,
   pullCookiesFromOpenStandaloneChrome,
   isStandaloneMemberWindowAlive,
 } = require("./standalone_chrome");
@@ -1276,6 +1277,15 @@ function handleChromeOpenWorkflow(params) {
           }
         }
         if (result && result.ok) {
+          try {
+            registerOpenMemberWindowWatch({
+              cwd,
+              url,
+              username,
+              planName,
+              sessionPath: fs.existsSync(sessionPath) ? sessionPath : "",
+            });
+          } catch (_) {}
           logDeveloper(
             result.alreadyOpen ? "standalone_chrome_already_open_refocused" : "standalone_chrome_opened",
             { mode: "member", pid: result.pid || 0, reason: result.reason || "already_open" }
@@ -3166,6 +3176,81 @@ function updateSessionCookiesSync(filePath, setCookies, targetUrl, tag = "ck", s
   }
 }
 
+// 纯本机独立会员窗口自愈巡查（每 2 秒只看一眼本机 Chrome 地址栏，0 次额外网站请求，绝不增加被踢风险）：
+// 窗口没开或在正常看盘时什么都不做；一旦退回登录页（含根路径 /），2~6 秒内自动塞入活通行证跳回盘面。
+const openMemberWindowWatchMap = new Map();
+let openMemberWindowWatchTimer = null;
+let openMemberWindowWatchBusy = false;
+
+function stopOpenMemberWindowWatch() {
+  if (openMemberWindowWatchTimer) {
+    clearInterval(openMemberWindowWatchTimer);
+    openMemberWindowWatchTimer = null;
+  }
+  openMemberWindowWatchMap.clear();
+}
+
+function registerOpenMemberWindowWatch({ cwd, url, username, planName, sessionPath }) {
+  if (!username || !url || isShuttingDown()) return;
+  let key = "";
+  try { key = sharedAccountKey(url, username); } catch (_) { return; }
+  openMemberWindowWatchMap.set(key, { cwd, url, username, planName, sessionPath });
+  if (openMemberWindowWatchTimer) return;
+  openMemberWindowWatchTimer = setInterval(async () => {
+    if (openMemberWindowWatchBusy || isShuttingDown()) return;
+    if (openMemberWindowWatchMap.size === 0) {
+      clearInterval(openMemberWindowWatchTimer);
+      openMemberWindowWatchTimer = null;
+      return;
+    }
+    openMemberWindowWatchBusy = true;
+    try {
+      for (const [k, info] of [...openMemberWindowWatchMap]) {
+        if (isShuttingDown()) break;
+        if (!isStandaloneMemberWindowAlive({ cwd: info.cwd, url: info.url, username: info.username, planName: info.planName })) {
+          openMemberWindowWatchMap.delete(k);
+          continue;
+        }
+        const sessionsDir = sessionDirectory(info.cwd);
+        const latestSession = readFollowSessionState(sessionsDir, info.url, info.username, info.planName);
+        const activeSessionPath = latestSession?.file || info.sessionPath || "";
+        const isLocallyExpired = Boolean(latestSession && expiredFollowSessionVersions.get(k) === latestSession.version);
+        if (!isLocallyExpired && activeSessionPath && fs.existsSync(activeSessionPath)) {
+          await healOpenStandaloneChromeIfAtLogin({
+            cwd: info.cwd,
+            url: info.url,
+            username: info.username,
+            planName: info.planName,
+            sessionPath: activeSessionPath,
+          }).catch(() => {});
+        } else if (typeof handleVerifyFollowLogin === "function") {
+          // 后台通行证也同时失效时，直接触发一次自动核查重登（走单飞锁 + 超时禁瞎重登硬锁），拿到新证后自动同步给窗口跳回盘面
+          try {
+            const cfg = debugDb.loadPlanConfig(info.planName);
+            if (cfg && cfg.followAccount === info.username && cfg.followPwd && cfg.followPin) {
+              await handleVerifyFollowLogin({
+                planName: info.planName,
+                url: info.url,
+                username: info.username,
+                password: cfg.followPwd,
+                pin: cfg.followPin,
+                silent: true,
+              }).catch(() => {});
+            }
+          } catch (_) {}
+        }
+      }
+      if (openMemberWindowWatchMap.size === 0 && openMemberWindowWatchTimer) {
+        clearInterval(openMemberWindowWatchTimer);
+        openMemberWindowWatchTimer = null;
+      }
+    } finally {
+      openMemberWindowWatchBusy = false;
+    }
+  }, 2000);
+  if (typeof openMemberWindowWatchTimer.unref === "function") openMemberWindowWatchTimer.unref();
+}
+
 const pendingFollowPnlReads = new Map();
 const expiredFollowSessionVersions = new Map();
 // 下单期间读盈亏自动错峰：避免刚下完注 5 秒内与下单、读实投三路并发抢同一张通行证
@@ -3259,6 +3344,10 @@ async function handleFetchFollowPnl(params) {
         const latestVer = readFollowSessionState(sessionsDir, url, username, planName)?.version || session.version;
         keepAliveManager.seedLatestPnl?.(keepAliveKey, res.pnl, latestVer);
       }
+    }
+    // 本地通行证已确认存活：顺手做一次纯本机窗口巡查，若桌面会员窗口正停在登录页则自动塞新证并跳回盘面（正常看盘时绝不刷新）
+    if (username && !isShuttingDown() && typeof healOpenStandaloneChromeIfAtLogin === "function") {
+      healOpenStandaloneChromeIfAtLogin({ cwd, url, username, planName, sessionPath: session.file }).catch(() => {});
     }
   } else if (res?.error === "session_expired") {
     // 防止 /datastore 瞬时抖动误判掉线从而触发看门狗重登顶窗：必须用 /playerhk.jsp 复核确认真过期才标记失效
@@ -4334,6 +4423,7 @@ if (isElectronMain && isPrewarmDaemon) {
     });
 
     app.on("before-quit", (event) => {
+      try { stopOpenMemberWindowWatch(); } catch (_) {}
       try { stopChromeBridge(); } catch (_) {}
       captchaService.close();
       warmBrowserService.close();
