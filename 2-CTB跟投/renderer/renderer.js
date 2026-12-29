@@ -5233,6 +5233,9 @@ function requestPlanFollowPause(planName, runToken, api) {
 }
 
 function stopPlanFollowing(planName, row) {
+  if (typeof plansAutoResumeFollowAfterSharedOnline !== "undefined") {
+    plansAutoResumeFollowAfterSharedOnline.delete(planName);
+  }
   const runToken = planFollowRunTokens[planName];
   const wasStarting = Boolean(activePlanActivators[planName]);
   delete planFollowRunTokens[planName];
@@ -5919,8 +5922,10 @@ if (typeof window !== "undefined") {
 }
 
 const plansWaitingSharedOnline = new Set();
+const plansAutoResumeFollowAfterSharedOnline = new Set();
 function stopPlanScanLocally(planName, row) {
   plansWaitingSharedOnline.delete(planName);
+  plansAutoResumeFollowAfterSharedOnline.delete(planName);
   planScanStartAttempts.delete(planName);
   finishPlanPnlLogin(planName, false, row);
   invalidRealScanTokenByPlan.set(planName, lastMemberHistorySnapshotByPlan[planName]?.scanToken || "");
@@ -5977,6 +5982,7 @@ function bindDemoPlanTableEvents() {
       if (reconnect && !isScanning) return;
       if (isScanning && !reconnect) {
         plansWaitingSharedOnline.delete(plan);
+        plansAutoResumeFollowAfterSharedOnline.delete(plan);
         planScanStartAttempts.delete(plan);
         finishPlanPnlLogin(plan, false, row);
         // 选项 1：停止扫描联动停止跟投，变回灰色禁用未扫描状态
@@ -6054,9 +6060,12 @@ function bindDemoPlanTableEvents() {
       const failStart = (reason) => {
         if (!isCurrentAttempt()) return;
         if (reason === "shared_member_invalid") {
+          const shouldResumeFollow = plansAutoResumeFollowAfterSharedOnline.has(plan)
+            || Boolean(planFollowRunTokens[plan] || activePlanActivators[plan] || activePlanMonitors[plan]);
           finishPlanPnlLogin(plan, false, row);
           stopPlanFollowing(plan, row);
           plansWaitingSharedOnline.add(plan);
+          if (shouldResumeFollow) plansAutoResumeFollowAfterSharedOnline.add(plan);
           if (btn) { btn.dataset.scanning = "true"; btn.textContent = "停止扫描"; btn.classList.remove("btn-ready-green"); btn.classList.add("btn-scanning"); }
           if (toggleBtn) toggleBtn.disabled = true;
           const badge = row?.querySelector(".plan-status-badge");
@@ -6166,6 +6175,14 @@ function bindDemoPlanTableEvents() {
             if (!isCurrentAttempt()) return;
             if (res?.ok === true && res.snapshot) {
               syncTargetMemberUnsettledToTables(res.snapshot, plan);
+              if (plansAutoResumeFollowAfterSharedOnline.has(plan)) {
+                plansAutoResumeFollowAfterSharedOnline.delete(plan);
+                const isAlreadyRunning = Boolean(planFollowRunTokens[plan] || activePlanActivators[plan] || activePlanMonitors[plan]);
+                if (!isAlreadyRunning && typeof startPlanFollowing === "function") {
+                  demoMessage(`[${plan}] 共享会员已恢复上线，正在自动恢复真实跟投...`, "status-green");
+                  startPlanFollowing(plan, row);
+                }
+              }
             } else if (res?.ok === false && res.scanRunning === true) {
               // 自动重登/重读进行中：不提示失败，等重读结果。
               if (res?.retrying !== true) demoMessage(`[${plan}] 本次交易记录读取失败，保留旧记录，等待下一次读取。`, "status-orange");
@@ -6454,9 +6471,15 @@ if (typeof window !== "undefined" && window.ctb988 && typeof window.ctb988.onSes
       }
     } else if (type === "sharing_revoked") {
       const row = Array.from(document.querySelectorAll("#demo-plan-table tbody tr")).find(row => row.dataset.planName === planName);
+      const wasFollowing = Boolean(
+        planFollowRunTokens[planName]
+        || activePlanActivators[planName]
+        || activePlanMonitors[planName]
+      );
       finishPlanPnlLogin(planName, false, row);
       stopPlanFollowing(planName, row);
       plansWaitingSharedOnline.add(planName);
+      if (wasFollowing) plansAutoResumeFollowAfterSharedOnline.add(planName);
       if (row) {
         const scan = row.querySelector(".btn-plan-member"), toggle = row.querySelector(".btn-plan-toggle"), badge = row.querySelector(".plan-status-badge");
         if (scan) { scan.dataset.scanning = "true"; scan.textContent = "停止扫描"; scan.classList.remove("btn-ready-green"); scan.classList.add("btn-scanning"); }
@@ -10629,7 +10652,11 @@ window._tryReconnectOfflineSharedPlans = function (state) {
   if (!state?.connected || !Array.isArray(state.members) || plansWaitingSharedOnline.size === 0) return;
   for (const planName of [...plansWaitingSharedOnline]) {
     const cfg = planConfigs[planName];
-    if (!cfg || !cfg.sharedMemberId) { plansWaitingSharedOnline.delete(planName); continue; }
+    if (!cfg || !cfg.sharedMemberId) {
+      plansWaitingSharedOnline.delete(planName);
+      plansAutoResumeFollowAfterSharedOnline.delete(planName);
+      continue;
+    }
     const onlineMember = state.members.find(m => m && m.id === cfg.sharedMemberId && m.code === cfg.memberCode);
     if (!onlineMember) continue;
     plansWaitingSharedOnline.delete(planName);
