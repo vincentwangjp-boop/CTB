@@ -404,12 +404,16 @@ function getAppWindowIcon() {
   const iconFile = projectPath("assets", "icons", isSharedClient ? "client.ico" : "uploader.ico");
   return fs.existsSync(iconFile) ? iconFile : undefined;
 }
-function openSharingLoginWindow() {
+function openSharingLoginWindow(options = {}) {
+  const onReady = typeof options?.onReady === "function" ? options.onReady : null;
   if (appExiting || (typeof isShuttingDown === "function" && isShuttingDown())
     || (typeof pendingCloseWindow !== "undefined" && pendingCloseWindow)) {
+    if (onReady) onReady();
     return null;
   }
   if (sharingLoginWindow && !sharingLoginWindow.isDestroyed()) {
+    if (onReady && sharingLoginWindow._painted) onReady();
+    else if (onReady) sharingLoginWindow._onPainted = onReady;
     sharingLoginWindow.show();
     sharingLoginWindow.focus();
     return sharingLoginWindow;
@@ -418,6 +422,8 @@ function openSharingLoginWindow() {
     width: 380,
     height: 400,
     center: true,
+    show: false,
+    backgroundColor: "#f5f7fb",
     resizable: false,
     maximizable: false,
     minimizable: true,
@@ -433,9 +439,29 @@ function openSharingLoginWindow() {
     },
   });
   sharingLoginWindow = win;
+  win._painted = false;
+  win._onPainted = onReady;
+  let revealTimer = null;
+  const reveal = () => {
+    if (revealTimer) { clearTimeout(revealTimer); revealTimer = null; }
+    if (win.isDestroyed()) return;
+    if (!win._painted) {
+      win._painted = true;
+      if (!win.isVisible()) win.show();
+      win.focus();
+      const cb = win._onPainted;
+      win._onPainted = null;
+      if (typeof cb === "function") cb();
+    }
+  };
+  win.once("ready-to-show", reveal);
+  revealTimer = setTimeout(reveal, 2500);
+  if (typeof revealTimer.unref === "function") revealTimer.unref();
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", (event) => event.preventDefault());
   win.on("closed", () => {
+    if (revealTimer) { clearTimeout(revealTimer); revealTimer = null; }
+    win._onPainted = null;
     if (sharingLoginWindow === win) sharingLoginWindow = null;
     if (!win._loginSucceeded && getSharing().requireLogin() && !getSharing().client.active
       && (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible())) {
@@ -972,10 +998,17 @@ function createWindow() {
     attachAdaptiveZoom(window, { screen, storageFile: zoomStorage });
   } catch (_) {}
   if (needSharingLogin) {
-    openSharingLoginWindow();
-    setTimeout(() => {
+    let mainLoadStarted = false;
+    let fallbackTimer = null;
+    const startMainLoad = () => {
+      if (mainLoadStarted) return;
+      mainLoadStarted = true;
+      if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = null; }
       if (!window.isDestroyed()) window.loadFile(projectPath("renderer", "index.html"));
-    }, 250);
+    };
+    openSharingLoginWindow({ onReady: startMainLoad });
+    fallbackTimer = setTimeout(startMainLoad, 1500);
+    if (typeof fallbackTimer.unref === "function") fallbackTimer.unref();
   } else {
     window.loadFile(projectPath("renderer", "index.html"));
   }
@@ -4320,31 +4353,51 @@ if (isElectronMain && isPrewarmDaemon) {
       try { startChromeBridge().catch(() => {}); } catch (_) {}
       installGlobalFaultHooks(app.getAppPath());
       try { typeof logFollow === "function" && logFollow("app_started", { mode: isSharedClient ? "shared" : "full" }); } catch (_) {}
-      try {
+      {
         const credDbPath = isSharedClient ? projectPath("data", "shared-client", "debug_credentials.db")
           : isTestFull ? projectPath("data", "full-client-test", "debug_credentials.db")
           : isManagedFull ? projectPath("data", "full-client", "debug_credentials.db")
           : undefined;
-        debugDb.getDatabase(credDbPath);
-        try { debugDb.migratePlaintextCredentials(); } catch (_) {}
-        if ((isSharedClient || isTestFull || isManagedFull) && !debugDb.loadPlanConfigs().found) debugDb.savePlanConfigs({});
-        debugDb.migrateSourcePlanUrls();
-        try { debugDb.migratePlanUrlsToCtb288(); } catch (_) {}
-        try {
-          const loaded = debugDb.loadPlanConfigs();
-          const accs = [...new Set(Object.values(loaded?.plans || {}).map((p) => (p && (p.followAccount || p.subAccount)) || "").filter(Boolean))];
-          if (accs.length > 0) setRuntimeClientLabel(`账号:${accs.slice(0, 2).join(",")}`);
-        } catch (_) {}
-        try {
-          const j = submissionJournal();
+        const retryDelays = [120, 240, 400];
+        let dbInitErr = null;
+        for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
           try {
-            // 只清理超过 24 小时、且没有任何网站受理/定案证据的旧待确认记录。
-            j.expireStalePending(24);
-          } finally {
-            try { j.close(); } catch (_) {}
+            debugDb.getDatabase(credDbPath);
+            try { debugDb.migratePlaintextCredentials(); } catch (_) {}
+            if ((isSharedClient || isTestFull || isManagedFull) && !debugDb.loadPlanConfigs().found) debugDb.savePlanConfigs({});
+            debugDb.migrateSourcePlanUrls();
+            try { debugDb.migratePlanUrlsToCtb288(); } catch (_) {}
+            try {
+              const loaded = debugDb.loadPlanConfigs();
+              const accs = [...new Set(Object.values(loaded?.plans || {}).map((p) => (p && (p.followAccount || p.subAccount)) || "").filter(Boolean))];
+              if (accs.length > 0) setRuntimeClientLabel(`账号:${accs.slice(0, 2).join(",")}`);
+            } catch (_) {}
+            try {
+              const j = submissionJournal();
+              try {
+                // 只清理超过 24 小时、且没有任何网站受理/定案证据的旧待确认记录。
+                j.expireStalePending(24);
+              } finally {
+                try { j.close(); } catch (_) {}
+              }
+            } catch (_) {}
+            dbInitErr = null;
+            break;
+          } catch (err) {
+            dbInitErr = err;
+            const msg = String((err && (err.code || err.message)) || err || "");
+            const isTransientLock = /BUSY|LOCKED|EBUSY|EPERM|EACCES|locked/i.test(msg);
+            if (!isTransientLock || attempt >= retryDelays.length) break;
+            try {
+              Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, retryDelays[attempt]);
+            } catch (_) {}
           }
-        } catch (_) {}
-      } catch (_) { sourcePlanUrlMigrationFailed = true; }
+        }
+        if (dbInitErr) {
+          sourcePlanUrlMigrationFailed = true;
+          try { recordRuntimeError("startup_db_init", dbInitErr && dbInitErr.message ? dbInitErr.message : String(dbInitErr)); } catch (_) {}
+        }
+      }
 
       // 启动时自动清理超过 60 秒的陈旧僵尸会话，防止重启后带着死 Cookie 误撞墙导致需要重启两次
       try {
