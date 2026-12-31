@@ -5455,6 +5455,40 @@ function storePlanPnlDisplay(planName, cached, currentRows) {
   });
 }
 
+function setAccountPnlLoggingInState(sourceKey, mode) {
+  if (!sourceKey || typeof document === "undefined") return;
+  const isCurrent = accountFollowPnlCache.get(sourceKey)?.state === "current";
+  if (mode === "logging-in" && isCurrent) return;
+  const rows = document.querySelectorAll("#demo-plan-table tbody tr");
+  rows.forEach((row) => {
+    const name = row.querySelector("td strong")?.textContent.trim() || row.dataset.planName || "";
+    if (!name) return;
+    const rowKey = typeof getPlanCredentials === "function" ? pnlAccountKey(getPlanCredentials(name, row)) : "";
+    if (rowKey !== sourceKey) return;
+    const cell = row.querySelector(".col-pl");
+    if (!cell) return;
+    const currentState = cell.dataset?.pnlState || "logged-out";
+    if (mode === "logging-in") {
+      if (currentState !== "logged-out" && currentState !== "") return;
+      const next = { sourceKey, available: false, state: "logging-in", text: "登录中", errorText: "正在登录跟单帐号" };
+      if (!planFollowPnlCache[name] || planFollowPnlCache[name].state === "logged-out") {
+        planFollowPnlCache[name] = next;
+      }
+      paintPlanPnlCell(cell, next);
+    } else if (mode === "reading") {
+      if (currentState !== "logging-in" || isCurrent) return;
+      const next = { sourceKey, available: false, state: "reading", text: "读取中", errorText: "正在读取盈亏" };
+      if (planFollowPnlCache[name]?.state === "logging-in") planFollowPnlCache[name] = next;
+      paintPlanPnlCell(cell, next);
+    } else if (mode === "logged-out") {
+      if (currentState !== "logging-in") return;
+      const next = { sourceKey, available: false, state: "logged-out", text: "未登录", errorText: "尚未核实跟单帐号的登录状态" };
+      if (planFollowPnlCache[name]?.state === "logging-in") planFollowPnlCache[name] = next;
+      paintPlanPnlCell(cell, next);
+    }
+  });
+}
+
 function finishPlanPnlLogin(planName, success = false, row) {
   const cached = planPnlCache(planName, row);
   if (cached?.state !== "logging-in") return;
@@ -8255,6 +8289,9 @@ function startSilentStartupLoginWarmup() {
       } catch (_) {}
     }
     for (const item of followQueue) {
+      let sourceKey = "";
+      try { sourceKey = `${new URL(item.url).origin}\n${item.username}`; } catch (_) {}
+      if (sourceKey) setAccountPnlLoggingInState(sourceKey, "logging-in");
       try {
         const res = await api.verifyFollowLogin({
           username: item.username,
@@ -8264,18 +8301,22 @@ function startSilentStartupLoginWarmup() {
           planName: item.planName,
           forceRefresh: false,
         });
-        let sourceKey = "";
-        try { sourceKey = `${new URL(item.url).origin}\n${item.username}`; } catch (_) {}
         if (sourceKey) {
           if (res?.ok) {
             loggedInFollowAccounts.add(sourceKey);
             if (typeof rememberVerifiedFollowAccount === "function") rememberVerifiedFollowAccount(sourceKey);
-          } else if (["password_incorrect", "pin_rejected", "auth_rejected"].includes(String(res?.error || ""))) {
-            loggedInFollowAccounts.delete(sourceKey);
-            if (typeof forgetVerifiedFollowAccount === "function") forgetVerifiedFollowAccount(sourceKey);
+            setAccountPnlLoggingInState(sourceKey, "reading");
+          } else {
+            setAccountPnlLoggingInState(sourceKey, "logged-out");
+            if (["password_incorrect", "pin_rejected", "auth_rejected"].includes(String(res?.error || ""))) {
+              loggedInFollowAccounts.delete(sourceKey);
+              if (typeof forgetVerifiedFollowAccount === "function") forgetVerifiedFollowAccount(sourceKey);
+            }
           }
         }
-      } catch (_) {}
+      } catch (_) {
+        if (sourceKey) setAccountPnlLoggingInState(sourceKey, "logged-out");
+      }
     }
   })();
 }
@@ -10772,11 +10813,14 @@ function triggerFollowAccountReconnect(accountName, planName, site = '') {
     && JSON.stringify(savedFollowLogin(accountName, planName, site)) === fingerprint;
   const visible = () => document.getElementById('follow-account-input')?.value.trim() === accountName
     && loginSite(document.getElementById('follow-url-input')?.value) === origin;
+  const sourceKey = `${origin}\n${accountName}`;
+  setAccountPnlLoggingInState(sourceKey, "logging-in");
   const statusTag = document.getElementById('follow-login-status-tag');
   if (visible() && statusTag) { statusTag.className = 'pill-badge pill-orange'; statusTag.textContent = '⏳ 正在自动重连...'; }
   const fail = (reason) => {
     followReconnectInFlight.delete(key);
     if (!current()) return;
+    setAccountPnlLoggingInState(sourceKey, "logged-out");
     if (visible() && statusTag) { statusTag.className = 'pill-badge pill-red'; statusTag.textContent = '○ 会话超时'; }
     const streak = (followReconnectFailStreak.get(key) || 0) + 1;
     followReconnectFailStreak.set(key, streak);
@@ -11169,6 +11213,7 @@ function scheduleStartupFollowPrelogin() {
       const pin = login?.pin || String(cfg.followPin || "").trim();
       if (!password) continue;
       seen.add(sourceKey);
+      setAccountPnlLoggingInState(sourceKey, "logging-in");
       try {
         Promise.resolve(window.ctb988.verifyFollowLogin({
           planName,
@@ -11182,12 +11227,16 @@ function scheduleStartupFollowPrelogin() {
           if (res?.ok) {
             loggedInFollowAccounts.add(sourceKey);
             rememberVerifiedFollowAccount(sourceKey);
-          } else if (["password_incorrect", "pin_rejected", "auth_rejected"].includes(String(res?.error || ""))) {
-            loggedInFollowAccounts.delete(sourceKey);
-            forgetVerifiedFollowAccount(sourceKey);
+            setAccountPnlLoggingInState(sourceKey, "reading");
+          } else {
+            setAccountPnlLoggingInState(sourceKey, "logged-out");
+            if (["password_incorrect", "pin_rejected", "auth_rejected"].includes(String(res?.error || ""))) {
+              loggedInFollowAccounts.delete(sourceKey);
+              forgetVerifiedFollowAccount(sourceKey);
+            }
           }
-        }).catch(() => {});
-      } catch (_) {}
+        }).catch(() => { setAccountPnlLoggingInState(sourceKey, "logged-out"); });
+      } catch (_) { setAccountPnlLoggingInState(sourceKey, "logged-out"); }
     }
   }, 2500);
 }
