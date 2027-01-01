@@ -1214,7 +1214,9 @@ function queryConfirmedFollowAmount(account, planName, race, play, horse, eventO
   const cleanAccount = String(account).trim(), date = confirmedDateKey(options.date);
   const cleanRace = normalizeRaceKey(race), cleanHorse = normalizeHorseKey(horse);
   const cleanVenue = venue ? confirmedVenueKey(venue) : "";
+  const sinceAt = Number(options.sinceAt || 0);
   for (const [recKey, record] of globalConfirmedFollowOrdersMap.entries()) {
+    if (sinceAt > 0 && (globalConfirmedFollowOrderTimestamps.get(recKey) || 0) <= sinceAt) continue;
     if (record.account !== cleanAccount || (planName && (identity ? record.planIdentity !== identity : record.planName !== planName))
       || record.date !== date || record.scope !== scope
       || record.race !== cleanRace || record.horse !== cleanHorse
@@ -1331,7 +1333,9 @@ async function initFollowDeduplicationFromDb(date, { render = true } = {}) {
             race: o.race,
             play: o.play,
             horse: o.horse,
-            amount: o.amount,
+            amount: (o.direction === "bet" && o.submission_status === "submitted" && Number(o.submitted_amount) > 0 && !(Number(o.amount) > 0))
+              ? Number(o.submitted_amount)
+              : o.amount,
             submittedAmount: o.submission_status === "submitted" ? o.submitted_amount : undefined,
             waitingAmount: o.waiting_status === "confirmed" ? o.waiting_amount : undefined,
             receiptId: o.receipt_id,
@@ -2474,16 +2478,16 @@ const ownDisplayPendingForcePlans = new Set();
 const ownDisplayIdentityMismatches = new Set();
 const ownDisplayPostSubmitTimers = new Map();
 
-function schedulePostSubmitOwnDisplayRefresh(planName, delayMs = 15000) {
+function schedulePostSubmitOwnDisplayRefresh(planName, delayMs = 3000) {
   if (!planName || typeof setTimeout !== "function") return;
   const prev = ownDisplayPostSubmitTimers.get(planName);
   if (prev) clearTimeout(prev);
-  // 下单成功后本地账本已 0ms 即时显示最新实投/等待吃单；不再 500ms 强制穿透冷却硬刷 new_history_live.jsp，避免赛日连续吃单撞网站防爬踢人
-  const effectiveDelay = Math.max(15000, Number(delayMs) || 15000);
+  // 吃单成交转实投防抖同步：一波连续吃单停手 3 秒后合并同步 1 次（受 18 秒最小冷却 + 尾随补刷保护，兼顾几秒内更新与防踢）
+  const effectiveDelay = Math.max(1000, Number(delayMs) || 3000);
   const timer = setTimeout(() => {
     if (ownDisplayPostSubmitTimers.get(planName) === timer) ownDisplayPostSubmitTimers.delete(planName);
     if (typeof refreshOwnAccountDisplay === "function") {
-      void refreshOwnAccountDisplay(planName, { force: false, changed: true });
+      void refreshOwnAccountDisplay(planName, { force: true, changed: true });
     }
   }, effectiveDelay);
   if (typeof timer?.unref === "function") timer.unref();
@@ -2524,7 +2528,7 @@ async function refreshOwnAccountDisplay(planName, { force = false, changed = fal
           continue;
         }
       }
-      // 按需低频读取 + 150秒冷却：下单成功时本地账本已 0ms 实时显示最新实投，严禁高频刷 new_history_live.jsp 撞网站 ~140 次防爬踢人红线
+      // 被动轮询 150 秒低频冷却；吃单后主动同步（force:true）按 18 秒最小间隔限流，且若撞在冷却期内自动挂尾随定时器到点立刻补刷，绝不卡等 2.5 分钟
       const prevState = ownDisplayScopeState.get(key);
       const existing = ownAccountWebsiteDisplay.lookup(origin,account,row);
       const hasVerified = Boolean(prevState?.ok && existing && !existing.actualUnverified);
@@ -2532,7 +2536,8 @@ async function refreshOwnAccountDisplay(planName, { force = false, changed = fal
       if (!force) {
         if (hasVerified && (!changed || sinceLastMs < 150000)) continue;
         if (prevState && !prevState.ok && sinceLastMs < 30000) continue;
-      } else if (hasVerified && sinceLastMs < 45000) {
+      } else if (hasVerified && sinceLastMs < 18000) {
+        schedulePostSubmitOwnDisplayRefresh(planName, 18000 - sinceLastMs + 250);
         continue;
       }
       if (!existing) ownAccountWebsiteDisplay.markReading(origin,account,market);
@@ -2823,22 +2828,62 @@ function aggregateUnsettledDataForAccount(accountName) {
       if (website) {
         const isLiveEntry = typeof FollowRules !== 'undefined' && typeof FollowRules.isInRunningPlay === 'function' && FollowRules.isInRunningPlay(entry.play);
         const keepLocalInRunningActual = isLiveEntry && Number(website.actualBet || 0) === 0 && Number(entry.actualBet || 0) !== 0;
-        // 刚下完新单而低频网站快照尚未同步时，界面优先显示本地最新实投/等待吃单，避免 2.5 分钟冷却期内回退显示旧金额
-        const localFresherThanWebsite = localLatestAt > 0 && localLatestAt > Number(website.observedAt || 0);
-        if (!keepLocalInRunningActual && !localFresherThanWebsite) {
-          entry.actualBet = website.actualBet;
+        const websiteAt = Number(website.observedAt || 0);
+        const localFresherThanWebsite = localLatestAt > 0 && localLatestAt > websiteAt;
+        // 若本地在网站上次快照之后又有新成交/新挂单，把增量直接叠加在网站快照之上：既 0ms 秒显新单，又保留网站已核实的旧单成交额
+        let deltaActual = 0, deltaPending = 0, deltaW = 0, deltaP = 0, deltaWaitW = 0, deltaWaitP = 0;
+        if (localFresherThanWebsite && typeof queryConfirmedFollowAmount === "function") {
+          const basePlay = typeof FollowRules !== "undefined" && typeof FollowRules.basePlay === "function"
+            ? FollowRules.basePlay(entry.play) : String(entry.play || "").toUpperCase();
+          const wLeg = basePlay === "WP" ? FollowRules.phasePlay(entry.play, "W") : null;
+          const pLeg = basePlay === "WP" ? FollowRules.phasePlay(entry.play, "P") : null;
+          for (const source of entry.sources) {
+            const binding = planBindings.get(source.plan);
+            if (!binding) continue;
+            const d = queryConfirmedFollowAmount(accountName, source.plan, entry.race, entry.play,
+              entry.horse, entry.event, entry.venue, { origin: binding.origin, date: source.raceDate, raceType: entry.raceType,
+                targetMember: binding.targetMember, sinceAt: websiteAt });
+            if (d) {
+              deltaActual += Number(d.signedAmount || 0);
+              deltaPending += Math.max(0, Number(d.pendingEat || 0));
+              if (wLeg && pLeg && d.components) {
+                const wc = d.components[wLeg], pc = d.components[pLeg];
+                if (wc) deltaW += Math.round(((wc.bet || 0) - (wc.eat || 0)) * 100) / 100;
+                if (pc) deltaP += Math.round(((pc.bet || 0) - (pc.eat || 0)) * 100) / 100;
+              }
+            }
+            if (wLeg && pLeg) {
+              const dw = queryConfirmedFollowAmount(accountName, source.plan, entry.race, wLeg,
+                entry.horse, entry.event, entry.venue, { origin: binding.origin, date: source.raceDate, raceType: entry.raceType,
+                  targetMember: binding.targetMember, sinceAt: websiteAt });
+              const dp = queryConfirmedFollowAmount(accountName, source.plan, entry.race, pLeg,
+                entry.horse, entry.event, entry.venue, { origin: binding.origin, date: source.raceDate, raceType: entry.raceType,
+                  targetMember: binding.targetMember, sinceAt: websiteAt });
+              if (dw) deltaWaitW += Math.max(0, Number(dw.pendingEat || 0));
+              if (dp) deltaWaitP += Math.max(0, Number(dp.pendingEat || 0));
+            }
+          }
+        }
+        if (!keepLocalInRunningActual) {
+          entry.actualBet = Number(website.actualBet || 0) + deltaActual;
         }
         entry._websiteDisplay = true;
         entry._actualUnverified = Boolean(website.actualUnverified);
         entry._pendingUnverified = Boolean(website.waitingUnverified);
-        if (!localFresherThanWebsite) {
-          if (website.pending !== null) entry.pending = website.pending;
-          else if (!FollowRules.isInRunningPlay(entry.play)) entry.pending = 0;
+        if (website.pending !== null) entry.pending = Number(website.pending || 0) + deltaPending;
+        else if (deltaPending > 0) entry.pending = deltaPending;
+        else if (!FollowRules.isInRunningPlay(entry.play)) entry.pending = 0;
+        const mergedActual = website.actual.length === 2 ? [website.actual[0] + deltaW, website.actual[1] + deltaP] : website.actual;
+        const mergedWaiting = (website.pending !== null && website.waiting && website.waiting.length === 2)
+          ? [Number(website.waiting[0] || 0) + deltaWaitW, Number(website.waiting[1] || 0) + deltaWaitP]
+          : website.waiting;
+        if (!keepLocalInRunningActual && mergedActual.length === 2 && mergedActual[0] !== mergedActual[1])
+          entry._websiteActualText = formatWholeText(`W ${mergedActual[0]} / P ${mergedActual[1]}`);
+        if (website.pending !== null && mergedWaiting && mergedWaiting.length === 2 && mergedWaiting[0] !== mergedWaiting[1])
+          entry._websitePendingText = formatWholeText(`W ${mergedWaiting[0]} / P ${mergedWaiting[1]}`);
+        if (localFresherThanWebsite && mergedActual.length === 2) {
+          website = { ...website, actual: mergedActual, waiting: mergedWaiting };
         }
-        if (!keepLocalInRunningActual && !localFresherThanWebsite && website.actual.length === 2 && website.actual[0] !== website.actual[1])
-          entry._websiteActualText = formatWholeText(`W ${website.actual[0]} / P ${website.actual[1]}`);
-        if (!localFresherThanWebsite && website.pending !== null && website.waiting.length === 2 && website.waiting[0] !== website.waiting[1])
-          entry._websitePendingText = formatWholeText(`W ${website.waiting[0]} / P ${website.waiting[1]}`);
       }
       if (typeof ownDisplayIdentityMismatches !== 'undefined' && ownDisplayIdentityMismatches) {
         const dateKey = typeof confirmedDateKey === 'function' ? confirmedDateKey(entry.raceDate || entry.date) : (entry.raceDate || entry.date || '');
@@ -4786,7 +4831,20 @@ async function dispatchRealFollowOrders(planName) {
             const newSubmitted = alreadySubmitted + (isFollowEat ? -successfulDiff : successfulDiff);
             planComboSubmittedAmounts.set(comboKey, Math.abs(newSubmitted));
 
-            // 核心持久化同步至全局实投映射表
+            // 核心持久化同步至全局实投映射表：
+            // - 网站已确认的赌单（!isFollowEat）：无挂单队列，100% 当场已成交，amount 直接记 chunkAmt 实现 0ms 秒显实投（且无需额外刷历史页）
+            // - 网站已确认的吃单（isFollowEat）：未核实成交前先记入 waitingAmount 实现 0ms 秒显等待吃单，随后 3 秒防抖自动同步转实投
+            const siteConfirmed = Boolean(
+              res.siteAccepted === true
+              || (typeof res.receiptId === "string" && res.receiptId.trim().length > 0)
+              || res.confirmationKind !== "unsettled_amount"
+            );
+            const immediateMatchedAmount = res.confirmationKind === "unsettled_amount"
+              ? (Number(res.matchedCents) > 0 ? Number(res.matchedCents) / 100 : (!isFollowEat && siteConfirmed ? chunkAmt : 0))
+              : chunkAmt;
+            const immediateWaitingAmount = res.waitingCents !== undefined
+              ? Number(res.waitingCents) / 100
+              : (isFollowEat && res.confirmationKind === "unsettled_amount" && !(Number(res.matchedCents) > 0) && siteConfirmed ? chunkAmt : undefined);
             if (typeof recordConfirmedFollowOrder === "function") {
               recordConfirmedFollowOrder({
                 account: followAccount,
@@ -4797,9 +4855,9 @@ async function dispatchRealFollowOrders(planName) {
                 race: cleanRace,
                 play: cleanPlay,
                 horse: horses.join("-"),
-                amount: res.confirmationKind === "unsettled_amount" ? Number(res.matchedCents) / 100 : chunkAmt,
+                amount: immediateMatchedAmount,
                 submittedAmount: chunkAmt,
-                waitingAmount: res.waitingCents !== undefined ? Number(res.waitingCents) / 100 : undefined,
+                waitingAmount: immediateWaitingAmount,
                 receiptId: res.receiptId,
                 confirmationKind: res.confirmationKind || "",
                 operationKey: res.operationKey || payload.operationKey,
@@ -4829,8 +4887,9 @@ async function dispatchRealFollowOrders(planName) {
             if (typeof renderPlanUnsettledTables === "function") {
               renderPlanUnsettledTables(typeof currentActivePlanName !== "undefined" ? currentActivePlanName : planName);
             }
-            if (typeof schedulePostSubmitOwnDisplayRefresh === "function") {
-              schedulePostSubmitOwnDisplayRefresh(planName, 500);
+            // 赌单回执成功已 0ms 精确秒显实投，无需刷历史页；仅吃单或情况不明单在停手 3 秒后同步一次挂单/成交状态
+            if ((isFollowEat || !siteConfirmed) && typeof schedulePostSubmitOwnDisplayRefresh === "function") {
+              schedulePostSubmitOwnDisplayRefresh(planName, 3000);
             }
 
             chunkIdx++;

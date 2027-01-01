@@ -1,6 +1,6 @@
 {
   "name": "ctb988-login-clean-gui",
-  "version": "2027.01.01.1",
+  "version": "2027.01.01.2",
   "private": true,
   "description": "Local Electron and Web UI for the ctb988 headless login flow",
   "main": "electron/main.js",
