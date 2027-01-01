@@ -629,6 +629,8 @@ def fetch_own_unsettled_direct(origin, account, session_directory, *, session_fa
             session = session_factory(timeout=15.0)
             if not session.load_from_storage_state(str(state_path), origin):
                 _fail("own_session_unavailable")
+        if hasattr(session, "pop_set_cookies"):
+            session.pop_set_cookies()
         waiting = None
         if market is not None:
             try:
@@ -639,6 +641,7 @@ def fetch_own_unsettled_direct(origin, account, session_directory, *, session_fa
                 pass
         from .business_read import read_business_page
         status, content, final_url = read_business_page(session, history_url, origin)
+        rotated_cookies = session.pop_set_cookies() if hasattr(session, "pop_set_cookies") else []
         if status != 200 or not isinstance(content, bytes):
             _fail(f"own_http_read_failed:{status}:{urlsplit(str(final_url or '')).path}:{getattr(session, '_last_http_error', '')}")
         snapshot = parse_own_history_html(content.decode("utf-8", errors="strict"),
@@ -659,7 +662,10 @@ def fetch_own_unsettled_direct(origin, account, session_directory, *, session_fa
         if reader_state is not None and (market is None or waiting is not None):
             reader_state["current"] = {"identity": identity, "session": session}
             success = True
-        return {"ok": True, "snapshot": snapshot}
+        out = {"ok": True, "snapshot": snapshot}
+        if rotated_cookies:
+            out["setCookies"] = rotated_cookies
+        return out
     except OwnReadError as error:
         return {"ok": False, "error": str(error)}
     except Exception as exc:

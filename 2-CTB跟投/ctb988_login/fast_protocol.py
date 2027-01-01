@@ -148,6 +148,15 @@ class FastProtocolSession:
         # 拒绝标准库请求，但对 Chrome 指纹正常返回业务页。不可用时自动回退 urllib。
         self._curl_session = None
         self._curl_disabled = False
+        self._pending_set_cookies = []
+
+    def pop_set_cookies(self):
+        pending = getattr(self, "_pending_set_cookies", None)
+        if not pending:
+            return []
+        out = list(pending)
+        pending.clear()
+        return out
 
     def _bridge_enabled(self) -> bool:
         return bool(os.environ.get("CTB988_CHROME_BRIDGE_URL") and os.environ.get("CTB988_CHROME_BRIDGE_TOKEN"))
@@ -155,15 +164,19 @@ class FastProtocolSession:
     def _absorb_set_cookie_headers(self, set_cookies, request_url: str) -> None:
         if not set_cookies:
             return
+        pending = self.__dict__.setdefault("_pending_set_cookies", [])
         from http.cookies import SimpleCookie
         parsed = urllib.parse.urlsplit(request_url)
         req_host = (parsed.hostname or "").lower()
         for raw in set_cookies:
             if not raw:
                 continue
+            raw_str = str(raw)
+            if len(pending) < 64:
+                pending.append(raw_str)
             try:
                 sc = SimpleCookie()
-                sc.load(str(raw))
+                sc.load(raw_str)
                 for name, morsel in sc.items():
                     if not name:
                         continue

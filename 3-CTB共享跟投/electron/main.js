@@ -3447,6 +3447,12 @@ async function handleReadFollowDisplay(params) {
       const cwd = app.getAppPath();
       const res = await ownAccountReader.read({ origin, account, market, purpose, cwd,
         pythonCommand: getPythonCommand(cwd), env: getPythonEnv(), sessionDirectory: sessionDirectory(cwd) });
+      if (res && res.ok === true && Array.isArray(res.setCookies) && res.setCookies.length > 0) {
+        const curSession = readFollowSessionState(sessionDirectory(cwd), origin, account);
+        if (curSession?.file) {
+          updateSessionCookiesSync(curSession.file, res.setCookies, origin, "own_read", { cwd, username: account });
+        }
+      }
       if (!res || res.ok !== true) {
         const diagKey = `${origin}|${account}|${res?.error || "unknown"}`;
         const map = handleReadFollowDisplay._lastDiag || (handleReadFollowDisplay._lastDiag = new Map());
@@ -3642,6 +3648,9 @@ function getFollowExecution() {
           if (readFollowSessionState(directory, origin, account)?.version !== session.version) {
             return { ok: false, error: "own_scan_unavailable" };
           }
+          if (result && result.ok === true && Array.isArray(result.setCookies) && result.setCookies.length > 0) {
+            updateSessionCookiesSync(session.file, result.setCookies, origin, "own_read", { cwd, username: account, planName: order?.planName || "" });
+          }
           return result;
         } catch (_) { return { ok: false, error: "own_scan_unavailable" }; }
       },
@@ -3750,6 +3759,9 @@ async function verifyFollowStartLogin(params) {
           : `rc=${Boolean(s?.readComplete)} tr=${Boolean(s?.truncated)} ec=${Boolean(s?.emptyConfirmed)} rows=${Array.isArray(s?.rows) ? s.rows.length : -1} w=${s?.warnings?.length || 0} u=${s?.unrecognized?.length || 0}`
       });
       return unavailable();
+    }
+    if (Array.isArray(result.setCookies) && result.setCookies.length > 0 && session.file) {
+      updateSessionCookiesSync(session.file, result.setCookies, origin, "own_read", { cwd, username: account, planName: params?.planName || "" });
     }
     return { ok: true };
   } catch (_) { return unavailable(); }
