@@ -8,7 +8,7 @@ const failed = (reason) => ({ ok: false, error: reason ? String(reason) : "own_s
 // Long-lived, read-only HTTP workers. Each account/site and each lane owns its
 // process: a slow display read cannot queue ahead of a pre-submit baseline.
 class OwnAccountReaderPool {
-  constructor({ spawnProcess = spawn, idleMs = 60000, now = () => performance.now() } = {}) {
+  constructor({ spawnProcess = spawn, idleMs = 30 * 60 * 1000, now = () => performance.now() } = {}) {
     this.spawnProcess = spawnProcess;
     this.idleMs = idleMs;
     this.now = now;

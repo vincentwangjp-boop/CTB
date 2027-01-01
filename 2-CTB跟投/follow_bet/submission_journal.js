@@ -525,15 +525,19 @@ class SqliteSubmissionJournal {
       .map((row) => this.get(row.plan_id, row.operation_key))
       .filter((entry) => {
         if (!entry) return false;
-        if (this.getAmountConfirmation(entry.planId, entry.operationKey)?.progress?.status === "complete") return false;
-        // 吃单满 60 秒后，若已核实网站「等待吃单」为 0（已全吃完或已撤单/过期），停止持续空查
-        const createdMs = Date.parse(entry.createdAt || "");
-        if (entry.order?.reverse === true && entry.outcome?.waitingCents === 0
-          && Number.isFinite(createdMs) && (now - createdMs) >= 60000) {
+        const confirmation = this.getAmountConfirmation(entry.planId, entry.operationKey);
+        if (confirmation?.progress?.status === "complete") return false;
+        // 网站回执已确认成功的赌单（无基线悬疑核对）：本地 SQLite 账本已落库防重，不再额外刷交易记录网页
+        if (entry.order?.reverse !== true && !confirmation?.baseline) {
           return false;
         }
-        // 下单满 5 分钟后彻底停止后台自动持续查询（0 次请求），避免长时间拉取自家未结算页触发网站风控踢人
-        if (Number.isFinite(createdMs) && (now - createdMs) >= 5 * 60 * 1000) {
+        // 吃单若已核实网站「等待吃单」为 0（已全吃完或已撤单/过期），立即停止持续空查
+        const createdMs = Date.parse(entry.createdAt || "");
+        if (entry.order?.reverse === true && entry.outcome?.waitingCents === 0) {
+          return false;
+        }
+        // 吃单满 3 分钟后停止后台自动轮询，避免赛日连续吃单叠加高频拉取交易记录页触发网站防爬踢人
+        if (Number.isFinite(createdMs) && (now - createdMs) >= 3 * 60 * 1000) {
           return false;
         }
         return true;

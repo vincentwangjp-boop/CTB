@@ -487,7 +487,7 @@ def _read_own_waiting(session, origin, account, market):
     pair = play in ("Q", "QP", "PQ")
     cache_key = (origin.rstrip("/"), str(account or ""), day, race_type, pair)
     cached_at = _VERIFIED_FEED_MARKETS.get(cache_key, 0.0)
-    if cached_at and (time.monotonic() - cached_at) < 600.0:
+    if cached_at and (time.monotonic() - cached_at) < 21600.0:
         from .own_transaction_feed import parse_own_transaction_feed
         feed_url = origin.rstrip('/') + '/datastore?' + urlencode({
             'race_date': '-'.join(day.split('-')[::-1]), 'race_type': race_type,

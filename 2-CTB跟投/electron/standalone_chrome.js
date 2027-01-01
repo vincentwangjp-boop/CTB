@@ -902,8 +902,13 @@ async function healOpenStandaloneChromeIfAtLogin({
   }
   const profileDir = getMemberProfileDir({ cwd, url, username, planName, profileRoot });
   const now = Date.now();
-  const lastAt = lastWindowHealAt.get(profileDir) || 0;
-  if (now - lastAt < WINDOW_HEAL_COOLDOWN_MS) {
+  let sessionMtimeMs = 0;
+  try { sessionMtimeMs = Number(fs.statSync(sessionPath).mtimeMs || 0); } catch (_) {}
+  const prevHeal = lastWindowHealAt.get(profileDir);
+  const lastAt = typeof prevHeal === "number" ? prevHeal : Number(prevHeal?.at || 0);
+  const lastMtime = typeof prevHeal === "object" && prevHeal ? Number(prevHeal.mtimeMs || 0) : 0;
+  const hasNewerSession = sessionMtimeMs > 0 && lastMtime > 0 && sessionMtimeMs > lastMtime;
+  if (!hasNewerSession && (now - lastAt < WINDOW_HEAL_COOLDOWN_MS)) {
     return { ok: true, healed: false, reason: "cooldown" };
   }
   const probed = await probeOpenStandaloneChrome(profileDir);
@@ -914,7 +919,7 @@ async function healOpenStandaloneChromeIfAtLogin({
   if (!isLoginOrBlankUrl(primaryPage.url)) {
     return { ok: true, healed: false, reason: "already_on_business_page" };
   }
-  lastWindowHealAt.set(profileDir, now);
+  lastWindowHealAt.set(profileDir, { at: now, mtimeMs: sessionMtimeMs });
   const res = await syncCookiesToOpenStandaloneChrome({
     cwd,
     url,

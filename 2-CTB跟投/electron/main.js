@@ -3249,13 +3249,23 @@ function registerOpenMemberWindowWatch({ cwd, url, username, planName, sessionPa
         const activeSessionPath = latestSession?.file || info.sessionPath || "";
         const isLocallyExpired = Boolean(latestSession && expiredFollowSessionVersions.get(k) === latestSession.version);
         if (!isLocallyExpired && activeSessionPath && fs.existsSync(activeSessionPath)) {
-          await healOpenStandaloneChromeIfAtLogin({
+          const healRes = await healOpenStandaloneChromeIfAtLogin({
             cwd: info.cwd,
             url: info.url,
             username: info.username,
             planName: info.planName,
             sessionPath: activeSessionPath,
-          }).catch(() => {});
+          }).catch(() => null);
+          if (healRes && healRes.healed === true) {
+            try {
+              typeof logFollow === "function" && logFollow("member_window_healed", {
+                plan: info.planName || "",
+                account: info.username || "",
+                source: info.url || "",
+                reason: healRes.reason || "healed_back_to_board",
+              });
+            } catch (_) {}
+          }
         } else if (typeof handleVerifyFollowLogin === "function") {
           // 后台通行证也同时失效时，直接触发一次自动核查重登（走单飞锁 + 超时禁瞎重登硬锁），拿到新证后自动同步给窗口跳回盘面
           try {
@@ -3380,7 +3390,18 @@ async function handleFetchFollowPnl(params) {
     }
     // 本地通行证已确认存活：顺手做一次纯本机窗口巡查，若桌面会员窗口正停在登录页则自动塞新证并跳回盘面（正常看盘时绝不刷新）
     if (username && !isShuttingDown() && typeof healOpenStandaloneChromeIfAtLogin === "function") {
-      healOpenStandaloneChromeIfAtLogin({ cwd, url, username, planName, sessionPath: session.file }).catch(() => {});
+      healOpenStandaloneChromeIfAtLogin({ cwd, url, username, planName, sessionPath: session.file }).then((healRes) => {
+        if (healRes && healRes.healed === true) {
+          try {
+            typeof logFollow === "function" && logFollow("member_window_healed", {
+              plan: planName || "",
+              account: username || "",
+              source: url || "",
+              reason: healRes.reason || "healed_back_to_board",
+            });
+          } catch (_) {}
+        }
+      }).catch(() => {});
     }
   } else if (res?.error === "session_expired") {
     // 防止 /datastore 瞬时抖动误判掉线从而触发看门狗重登顶窗：必须用 /playerhk.jsp 复核确认真过期才标记失效
@@ -3654,8 +3675,8 @@ function getFollowExecution() {
           return result;
         } catch (_) { return { ok: false, error: "own_scan_unavailable" }; }
       },
-      amountPollIntervalMs: 10000,
-      amountPollSlowIntervalMs: 60000,
+      amountPollIntervalMs: 120000,
+      amountPollSlowIntervalMs: 180000,
       amountPollFastWindowMs: 180000,
       // 已去除拉起 Python 扫描不存在的 9333 端口的累赘逻辑，等待吃单与实投统一由后台接口读取
       readBrowserWaiting: async () => null,
@@ -3901,6 +3922,25 @@ async function sendFollowOrder(params, { canSubmit, amountConfirmation, delivery
     } catch (_) {}
 
     if (sanitizeReceipt && typeof directRes?.error === "string") directRes.error = sanitizeReceipt.text(directRes.error);
+    if (isElectronMain && !isShuttingDown() && directRes?.reason === "session_expired" && directRes?.confirmedNotSubmitted === true) {
+      try {
+        const curSession = readFollowSessionState(sessionsDir, url, username, planName);
+        if (betAccountKey && curSession?.version) {
+          expiredFollowSessionVersions.set(betAccountKey, curSession.version);
+        }
+        const cfg = debugDb.loadPlanConfig(planName);
+        if (cfg && cfg.followAccount === username && cfg.followPwd && cfg.followPin && typeof handleVerifyFollowLogin === "function") {
+          handleVerifyFollowLogin({
+            planName,
+            url,
+            username,
+            password: cfg.followPwd,
+            pin: cfg.followPin,
+            silent: true,
+          }).catch(() => {});
+        }
+      } catch (_) {}
+    }
     if (deliveryOnly) return directRes;
     if (amountConfirmation?.current()?.baseline && directRes?.confirmedNotSubmitted !== true) {
       // Amount-mode operations must never also book the HTTP-request amount as a receipt fill.

@@ -24,7 +24,7 @@ function parseDirectReceipt(html, statusCode, channel, options = {}) {
   const unknown = (reason, diagnosticReason) => ({ ok: false, status: "unknown", reason,
     ...(diagnosticReason ? { diagnosticReason } : {}) });
   if (statusCode !== 200) return unknown("http_status_unconfirmed");
-  if (/login\.jsp|validate_pin|session\s*timeout|请重新登录|請重新登入|登录已过期|登入已過期/i.test(html)) {
+  if (/login\.jsp|validate_pin|(?:top|parent|window)\.logout\s*\(|session\s*timeout|请重新登录|請重新登入|登录已过期|登入已過期/i.test(html)) {
     // 登录页说明这一注没有被网站接受：返回 failed + confirmedNotSubmitted:true，不锁死马号，允许重登后重试。
     return { ok: false, status: "failed", confirmedNotSubmitted: true, reason: "session_expired", error: "跟单账号会话已失效，请核对网站成交记录" };
   }

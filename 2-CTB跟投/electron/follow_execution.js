@@ -184,6 +184,17 @@ class FollowExecutionController {
                 this.queue.journal.markAcceptedVerified?.(entry.planId, entry.operationKey);
               }
             } catch (_) {}
+          } else if (entry.order?.reverse === true && entry.outcome?.submissionAccepted === true) {
+            // 网站已回确认的吃单：一旦核实该组合在网站「等待吃单」队列已归零（已全部成交或已撤单）或该场已关盘，立即结案停查，绝不白刷满窗口
+            try {
+              const exposure = this._readOrderExposure(entry.order, read.snapshot, now);
+              const waitingCents = Array.isArray(exposure.waiting)
+                ? exposure.waiting.reduce((sum, row) => sum + (Number(row.cents) || 0), 0)
+                : null;
+              if (exposure.raceClosed === true || waitingCents === 0) {
+                this.queue.journal.markAcceptedVerified?.(entry.planId, entry.operationKey);
+              }
+            } catch (_) {}
           }
         }
       }
