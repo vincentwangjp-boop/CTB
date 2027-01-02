@@ -55,11 +55,11 @@ function parseFollowPnlHtml(html, account, verifyOnly = false) {
   const labels = /(?:\bMy\s*P\s*\/?\s*L\b|\bProfit\s*(?:\/|&)\s*Loss\b|我的(?:输赢|輸贏|盈亏|盈虧))/gi;
   for (const label of text.matchAll(labels)) {
     const tail = text.slice(label.index + label[0].length);
-    const match = tail.match(/^\s*[:：]?\s*((?:[-+]\s*)?(?:\(\s*)?(?:(?:HK\$|HKD|[$¥€£])\s*)?(?:[-+]\s*)?(?:\(\s*)?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?\s*\)?)(?=\s|$)/i);
+    const match = tail.match(/^\s*[:：]?\s*((?:[-+]\s*)?(?:\(\s*)?(?:(?:HK\$|HKD|HK(?=\s|[($\d+-])|[$¥€£])\s*)?(?:[-+]\s*)?(?:\(\s*)?(?:[$¥€£]\s*)?(?:[-+]\s*)?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?\s*\)?)(?=\s|$)/i);
     if (!match) continue;
     const raw = match[1];
     if ((raw.includes("(") !== raw.includes(")")) || (raw.match(/[+-]/g) || []).length > 1) continue;
-    const numeric = raw.replace(/HK\$|HKD|[$¥€£,()\s+-]/gi, "");
+    const numeric = raw.replace(/HK\$|HKD|HK|[$¥€£,()\s+-]/gi, "");
     const value = Number(numeric) * (raw.includes("-") || raw.includes("(") ? -1 : 1);
     if (Number.isFinite(value) && Number.isSafeInteger(Math.round(value * 100))) values.add(value.toFixed(2));
   }
@@ -68,11 +68,11 @@ function parseFollowPnlHtml(html, account, verifyOnly = false) {
     const acPlMatch = html.match(/<([a-z][\w:-]*)\b[^>]*\bid=["']AC_PL["'][^>]*>([\s\S]*?)<\/\1\s*>/i);
     if (acPlMatch) {
       const cellText = visibleText(acPlMatch[2]);
-      const match = cellText.match(/^\s*((?:[-+]\s*)?(?:\(\s*)?(?:(?:HK\$|HKD|[$¥€£])\s*)?(?:[-+]\s*)?(?:\(\s*)?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?\s*\)?)(?=\s|$)/i);
+      const match = cellText.match(/^\s*((?:[-+]\s*)?(?:\(\s*)?(?:(?:HK\$|HKD|HK(?=\s|[($\d+-])|[$¥€£])\s*)?(?:[-+]\s*)?(?:\(\s*)?(?:[$¥€£]\s*)?(?:[-+]\s*)?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?\s*\)?)(?=\s|$)/i);
       if (match) {
         const raw = match[1];
         if (!(raw.includes("(") !== raw.includes(")")) && (raw.match(/[+-]/g) || []).length <= 1) {
-          const numeric = raw.replace(/HK\$|HKD|[$¥€£,()\s+-]/gi, "");
+          const numeric = raw.replace(/HK\$|HKD|HK|[$¥€£,()\s+-]/gi, "");
           const value = Number(numeric) * (raw.includes("-") || raw.includes("(") ? -1 : 1);
           if (Number.isFinite(value) && Number.isSafeInteger(Math.round(value * 100))) values.add(value.toFixed(2));
         }

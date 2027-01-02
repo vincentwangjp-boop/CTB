@@ -67,6 +67,10 @@ function register(window) {
 app.on("window-all-closed", () => app.quit());
 app.on("login", (event, _contents, _request, _authInfo, callback) => { event.preventDefault(); callback(); });
 app.whenReady().then(async () => {
+  const rawUa = session.defaultSession.getUserAgent() || "";
+  const chromeMatch = rawUa.match(/Chrome\/(\d+)/i);
+  const chromeMajor = chromeMatch ? chromeMatch[1] : (String(process.versions?.chrome || "").split(".")[0] || "134");
+  session.defaultSession.setUserAgent(`Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeMajor}.0.0.0 Safari/537.36`);
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   session.defaultSession.on("will-download", event => event.preventDefault());
   session.defaultSession.webRequest.onBeforeRequest((details, callback) => {

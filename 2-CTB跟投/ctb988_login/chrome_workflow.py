@@ -1570,7 +1570,7 @@ def open_chrome_session(
                 ctx_kwargs = {"storage_state": storage_state_path}
                 if is_background:
                     ctx_kwargs["viewport"] = {"width": 1200, "height": 800}
-                    ctx_kwargs["user_agent"] = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+                    ctx_kwargs["user_agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36"
                 else:
                     ctx_kwargs["no_viewport"] = True
                 context = browser.new_context(**ctx_kwargs)
@@ -1703,7 +1703,7 @@ def open_chrome_session(
         ctx_kwargs = {
             "locale": "zh-CN",
             "extra_http_headers": {"Accept-Language": "zh-CN,zh;q=0.9"},
-            "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+            "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36",
         }
         if is_background:
             ctx_kwargs["viewport"] = {"width": 1200, "height": 800}
@@ -2985,7 +2985,7 @@ def _penetrate_and_get_subhistory_url(
                     "viewport": {"width": 1200, "height": 800},
                     "locale": "zh-CN",
                     "extra_http_headers": {"Accept-Language": "zh-CN,zh;q=0.9"},
-                    "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+                    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36",
                 }
                 context = browser.new_context(**ctx_kwargs)
                 try:
@@ -3059,7 +3059,7 @@ def _penetrate_and_get_subhistory_url(
                 "viewport": {"width": 1200, "height": 800},
                 "locale": "zh-CN",
                 "extra_http_headers": {"Accept-Language": "zh-CN,zh;q=0.9"},
-                "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+                "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36",
             }
             context = browser.new_context(**ctx_kwargs)
             try:

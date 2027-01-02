@@ -29,7 +29,8 @@ function createReadOnlyFollowDisplay({ loadPlan, validateUrl, loadSession, readS
       let result;
       const saved = cache.get(key);
       const force = params?.force === true;
-      if (!force && saved && now() >= saved.at && now() - saved.at < 15000) result = saved.result;
+      const ttlMs = saved?.fromWindow ? 2000 : 15000;
+      if (!force && saved && now() >= saved.at && now() - saved.at < ttlMs) result = saved.result;
       else {
         // 若是下单后强制核对（force:true）且当前刚好有一笔下单前发起的旧读取尚未返回，
         // 先等旧读取自然落地（不并发双打网站），再立刻串行发起全新读取，确保绝不拿下单前的旧快照充数。
@@ -44,8 +45,9 @@ function createReadOnlyFollowDisplay({ loadPlan, validateUrl, loadSession, readS
                 || value?.ok !== true || s?.source !== 'own-unsettled' || s.origin !== bound.origin || s.account !== bound.account
                 || s.readComplete !== true || s.truncated !== false || !Array.isArray(s.rows)
                 || !Array.isArray(s.warnings) || s.warnings.length || !Array.isArray(s.unrecognized) || s.unrecognized.length) return unavailable();
-              const safe = { ok: true, snapshot: s };
-              cache.set(key, { at: now(), result: safe });
+              const fromWindow = Boolean(value?.fromWindow);
+              const safe = { ok: true, fromWindow, snapshot: s };
+              cache.set(key, { at: now(), fromWindow, result: safe });
               for (const [oldKey, item] of cache) if (now() - item.at > 30000) cache.delete(oldKey);
               return safe;
             }).finally(() => { if (pending.get(key) === task) pending.delete(key); });

@@ -19,8 +19,16 @@ const ALLOWED_BRIDGE_HOSTS = new Set([
   "localhost",
 ]);
 
+const INTERNAL_REQ_ID_HEADER = "x-ctb-req-id";
 let sharedMemorySession = null;
+const webReqIdToReqId = new Map();
 const recentRedirectSetCookies = new Map();
+let nextReqSeq = 0;
+
+function createRequestId() {
+  nextReqSeq = (nextReqSeq + 1) % 1000000000;
+  return `${process.pid}-${Date.now()}-${nextReqSeq}-${randomBytes(4).toString("hex")}`;
+}
 
 function getSharedChromeSession() {
   if (sharedMemorySession) return sharedMemorySession;
@@ -28,17 +36,45 @@ function getSharedChromeSession() {
     const electron = require("electron");
     if (electron && electron.session && typeof electron.session.fromPartition === "function") {
       const ses = electron.session.fromPartition("memory:ctb988-chrome-http");
+      if (ses && ses.webRequest && typeof ses.webRequest.onBeforeSendHeaders === "function") {
+        ses.webRequest.onBeforeSendHeaders((details, callback) => {
+          const reqHeaders = details?.requestHeaders ? { ...details.requestHeaders } : {};
+          try {
+            let foundReqId = "";
+            for (const k of Object.keys(reqHeaders)) {
+              if (String(k).toLowerCase() === INTERNAL_REQ_ID_HEADER) {
+                foundReqId = Array.isArray(reqHeaders[k]) ? String(reqHeaders[k][0] || "") : String(reqHeaders[k] || "");
+                delete reqHeaders[k];
+              }
+            }
+            if (foundReqId && details?.id !== undefined) {
+              webReqIdToReqId.set(details.id, { reqId: foundReqId, at: Date.now() });
+              if (webReqIdToReqId.size > 256) {
+                const cutoff = Date.now() - 30000;
+                for (const [k, v] of webReqIdToReqId) {
+                  if (v.at < cutoff) webReqIdToReqId.delete(k);
+                }
+              }
+            }
+          } catch (_) {}
+          callback({ cancel: false, requestHeaders: reqHeaders });
+        });
+      }
       if (ses && ses.webRequest && typeof ses.webRequest.onHeadersReceived === "function") {
         ses.webRequest.onHeadersReceived((details, callback) => {
           try {
+            const mapped = details?.id !== undefined ? webReqIdToReqId.get(details.id) : null;
+            if (details?.id !== undefined) {
+              webReqIdToReqId.delete(details.id);
+            }
             const sc = Number(details?.statusCode || 0);
-            if ([301, 302, 303, 307, 308].includes(sc) && details?.responseHeaders) {
+            if (mapped && mapped.reqId && [301, 302, 303, 307, 308].includes(sc) && details?.responseHeaders) {
               const raw = details.responseHeaders["Set-Cookie"] ?? details.responseHeaders["set-cookie"];
               const list = Array.isArray(raw) ? raw.map(String) : (raw ? [String(raw)] : []);
-              if (list.length > 0 && details.url) {
-                recentRedirectSetCookies.set(String(details.url), { list, at: Date.now() });
-                if (recentRedirectSetCookies.size > 64) {
-                  const cutoff = Date.now() - 10000;
+              if (list.length > 0) {
+                recentRedirectSetCookies.set(mapped.reqId, { list, at: Date.now() });
+                if (recentRedirectSetCookies.size > 128) {
+                  const cutoff = Date.now() - 30000;
                   for (const [k, v] of recentRedirectSetCookies) {
                     if (v.at < cutoff) recentRedirectSetCookies.delete(k);
                   }
@@ -56,12 +92,23 @@ function getSharedChromeSession() {
   return null;
 }
 
-function takeRedirectSetCookies(reqUrl) {
-  const rec = recentRedirectSetCookies.get(String(reqUrl));
+function takeRedirectSetCookies(reqId) {
+  if (!reqId) return [];
+  const rec = recentRedirectSetCookies.get(reqId);
   if (!rec) return [];
-  recentRedirectSetCookies.delete(String(reqUrl));
-  if (Date.now() - rec.at > 10000) return [];
+  recentRedirectSetCookies.delete(reqId);
+  if (Date.now() - rec.at > 30000) return [];
   return rec.list;
+}
+
+function cleanupRequestTracking(reqId) {
+  if (!reqId) return;
+  recentRedirectSetCookies.delete(reqId);
+  for (const [detailsId, entry] of webReqIdToReqId) {
+    if (entry.reqId === reqId) {
+      webReqIdToReqId.delete(detailsId);
+    }
+  }
 }
 
 function getElectronNet() {
@@ -87,7 +134,7 @@ function normalizeHeaders(rawHeaders) {
     if (v === undefined || v === null) continue;
     const lk = String(k).toLowerCase();
     // Chromium net.request 自动管理 Host、Content-Length、Accept-Encoding、Connection
-    if (lk === "host" || lk === "content-length" || lk === "connection" || lk === "accept-encoding") continue;
+    if (lk === "host" || lk === "content-length" || lk === "connection" || lk === "accept-encoding" || lk === INTERNAL_REQ_ID_HEADER) continue;
     out[k] = Array.isArray(v) ? v.join(", ") : String(v);
   }
   return out;
@@ -121,10 +168,12 @@ function chromeRequest({
     let settled = false;
     let timer = null;
     let req = null;
+    const reqId = createRequestId();
     const finish = (result) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      cleanupRequestTracking(reqId);
       resolve(result);
     };
     try {
@@ -141,6 +190,9 @@ function chromeRequest({
       for (const [k, v] of Object.entries(safeHeaders)) {
         try { req.setHeader(k, v); } catch (_) {}
       }
+      if (memSession) {
+        try { req.setHeader(INTERNAL_REQ_ID_HEADER, reqId); } catch (_) {}
+      }
 
       const limitMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 15000;
       timer = setTimeout(() => {
@@ -151,10 +203,10 @@ function chromeRequest({
 
       let redirectedInfo = null;
       req.on("redirect", (statusCode, _method, redirectUrl, responseHeaders) => {
-        const mergedSetCookies = [
-          ...extractSetCookies(responseHeaders),
-          ...takeRedirectSetCookies(url),
-        ];
+        const directSetCookies = extractSetCookies(responseHeaders);
+        const mergedSetCookies = directSetCookies.length > 0
+          ? directSetCookies
+          : takeRedirectSetCookies(reqId);
         redirectedInfo = {
           statusCode: Number(statusCode || 302),
           headers: responseHeaders || {},
@@ -180,12 +232,15 @@ function chromeRequest({
 
         // 某些 Electron 版本 3xx 会直接走 response 而不是 redirect
         if ([301, 302, 303, 307, 308].includes(statusCode)) {
+          const merged3xxCookies = setCookies.length > 0
+            ? setCookies
+            : takeRedirectSetCookies(reqId);
           try { req.abort(); } catch (_) {}
           return finish({
             ok: true,
             statusCode,
             headers: resHeaders,
-            setCookies,
+            setCookies: merged3xxCookies,
             location,
             body: Buffer.alloc(0),
           });

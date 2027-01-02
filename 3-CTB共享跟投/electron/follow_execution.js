@@ -939,7 +939,7 @@ class FollowExecutionController {
       raceDate: params.raceDate || "", venue: params.venue || "",
     };
     if (!Number.isSafeInteger(order.amount) || order.amount < 10 || order.amount % 10 !== 0
-      || !order.horses.length || !order.race || !order.play || !Number.isFinite(order.discount)) {
+      || !order.horses.length || !order.race || !order.play || !Number.isFinite(order.discount) || order.discount <= 0) {
       return { ok: false, status: "cancelled", reason: "invalid_order_fields" };
     }
     const held = this.raceHolds.get(this._raceKey(order));

@@ -7,6 +7,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const { StringDecoder } = require("node:string_decoder");
 const { randomBytes, createHash } = require("node:crypto");
+const { EventEmitter } = require("node:events");
 const { SharingRuntime, readLines: readSharingLines } = require("./sharing_runtime");
 const isSharedClient = process.argv.includes("--ctb988-shared-client");
 const isTestFull = !isSharedClient && process.argv.includes("--ctb988-test-full");
@@ -38,6 +39,7 @@ const { FollowExecutionController } = require("./follow_execution");
 const { FollowLog, pruneExpiredLogs } = require("./follow_log");
 const { FollowScanGuard } = require("./follow_scan_guard");
 const { FollowRuleGuard } = require("./follow_rule_guard");
+const FollowRules = require("../renderer/modules/follow_rules");
 const { readAccountLimits } = require("./own_account_reader");
 const { OwnAccountReaderPool } = require("./own_account_reader_pool");
 const ownAccountReader = new OwnAccountReaderPool();
@@ -48,6 +50,8 @@ const {
   healOpenStandaloneChromeIfAtLogin,
   pullCookiesFromOpenStandaloneChrome,
   isStandaloneMemberWindowAlive,
+  readLiveStateFromOpenStandaloneChrome,
+  readLiveTransactionsFromOpenStandaloneChrome,
 } = require("./standalone_chrome");
 let readOnlyFollowDisplay = null;
 const { SqliteSubmissionJournal } = require("../follow_bet/submission_journal");
@@ -94,6 +98,19 @@ function validateLoginUrl(value) {
   // 官方站点一律走 https，避免账号密码明文传输（含用户手填 http:// 的情况）。
   if (parsed.protocol === "http:") parsed.protocol = "https:";
   return { ok: true, url: parsed.href };
+}
+
+function isSameCtbSite(u1, u2) {
+  try {
+    const a = new URL(u1), b = new URL(u2);
+    if (a.origin === b.origin) return true;
+    const protoOk = (a.protocol === "http:" || a.protocol === "https:")
+      && (b.protocol === "http:" || b.protocol === "https:");
+    if (!protoOk || (a.port || "") !== (b.port || "")) return false;
+    const ha = a.hostname.toLowerCase().replace(/^www\./, "");
+    const hb = b.hostname.toLowerCase().replace(/^www\./, "");
+    return Boolean(ha && ha === hb && (ha === "ctbwp.com" || ha === "ctb988.com" || ha === "ctb288.net"));
+  } catch (_) { return false; }
 }
 
 function sharedAccountKey(url, username) {
@@ -282,7 +299,7 @@ function checkUrlConnectivity(urlStr, { timeoutMs = 3000 } = {}) {
       port: parsedUrl.port || (parsedUrl.protocol === "https:" ? 443 : 80),
       path: (parsedUrl.pathname || "/") + (parsedUrl.search || ""),
       headers: {
-        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36",
         "Accept": "*/*",
       },
       timeout: timeoutMs,
@@ -916,8 +933,8 @@ function getAdaptiveWindowDimensions() {
         const zoom = computeAutoZoomFactor(primary);
         const scale = zoom > 1 ? zoom : 1;
         if (isSharedClient) {
-          const targetWidth = Math.min(width - 40, Math.max(Math.round(1180 * scale), Math.round(width * 0.88)));
-          const targetHeight = Math.min(height - 40, Math.max(Math.round(740 * scale), Math.round(height * 0.90)));
+          const targetWidth = Math.min(width - 40, Math.max(Math.round(1180 * scale), Math.round(width * 0.68)));
+          const targetHeight = Math.min(height - 40, Math.max(Math.round(740 * scale), Math.round(height * 0.84)));
           return { width: targetWidth, height: targetHeight, minWidth: 1020, minHeight: 640 };
         }
         const targetWidth = Math.min(width - 40, Math.min(Math.round(1120 * scale), Math.max(920, Math.round(width * 0.75))));
@@ -1776,8 +1793,20 @@ function handleStartBackgroundLogin(event, params) {
 
     const procKey = `${planName}_${mode}`;
     const followKey = mode === "member" && username ? sharedAccountKey(url, username) : "";
-    const launchChild = (releaseWarmSlot = () => {}) => {
-      if (isShuttingDown()) { releaseWarmSlot(); return; }
+    const launchChild = (releaseWarmSlot = () => {}, queuedCompletion = null, queuedProcRef = null) => {
+      const cleanupQueuedRef = () => {
+        if (!queuedProcRef) return;
+        const sharedProcs = mode === "subhistory" ? sharedSubaccountProcs : sharedFollowProcs;
+        const sKey = username ? sharedAccountKey(url, username) : "";
+        if (activeBackgroundLogins[procKey] === queuedProcRef) delete activeBackgroundLogins[procKey];
+        if (sKey && sharedProcs[sKey] === queuedProcRef) delete sharedProcs[sKey];
+      };
+      if (isShuttingDown()) {
+        cleanupQueuedRef();
+        queuedCompletion?.finish({ ok: false, error: "session_stopping" });
+        releaseWarmSlot();
+        return;
+      }
       const loginDeadline = performance.now() + 120000;
       try {
         const child = spawn(python, args, {
@@ -1796,6 +1825,17 @@ function handleStartBackgroundLogin(event, params) {
         }
 
         const completion = createSharedLoginCompletion(child);
+        if (queuedCompletion) {
+          const origFinish = completion.finish;
+          completion.finish = (val) => {
+            origFinish(val);
+            queuedCompletion.finish(val);
+          };
+          completion.wait({ timeoutMs: 180000 }).then(
+            (res) => queuedCompletion.finish(res),
+            () => queuedCompletion.finish({ ok: false, error: "login_failed" })
+          );
+        }
         sharedLoginCompletions.set(child, completion);
         let sawTerminalEvent = false;
         let loginSucceeded = false, ended = false;
@@ -1866,17 +1906,7 @@ function handleStartBackgroundLogin(event, params) {
               const eventUrl = safeSessionEventUrl(rest);
               const expectedPaths = mode === "member" ? ["/playerhk.jsp", "/select.jsp", "/index_ff.jsp"]
                 : ["/subacc.jsp", "/member/member_tree.jsp", "/member_tree.jsp"];
-              const isSameSite = (u1, u2) => {
-                try {
-                  const a = new URL(u1), b = new URL(u2);
-                  if (a.origin === b.origin) return true;
-                  if (a.protocol !== b.protocol || (a.port || "") !== (b.port || "")) return false;
-                  const ha = a.hostname.toLowerCase().replace(/^www\./, "");
-                  const hb = b.hostname.toLowerCase().replace(/^www\./, "");
-                  return Boolean(ha && ha === hb && (ha === "ctbwp.com" || ha === "ctb988.com" || ha === "ctb288.net"));
-                } catch (_) { return false; }
-              };
-              if (!eventUrl || !isSameSite(eventUrl, url) || !expectedPaths.includes(new URL(eventUrl).pathname)) {
+              if (!eventUrl || !isSameCtbSite(eventUrl, url) || !expectedPaths.includes(new URL(eventUrl).pathname)) {
                 loginSucceeded = false;
                 payload = { planName, mode: evMode, type: "login_failed", reason: "unexpected_login_url" };
               } else {
@@ -2001,6 +2031,8 @@ function handleStartBackgroundLogin(event, params) {
       loginTimer = setTimeout(() => failLogin("login_not_confirmed"), Math.max(0, loginDeadline - performance.now())); loginTimer.unref?.();
       try { writeChildCredentials(child, { username, password, pin }); } catch (_) { failLogin("spawn_error"); }
     } catch (err) {
+      cleanupQueuedRef();
+      queuedCompletion?.finish({ ok: false, error: "spawn_error" });
       releaseWarmSlot();
       logDeveloper("bg_login_spawn_failed", { exception: err.name || "Error", mode });
       if (event && event.sender && !event.sender.isDestroyed()) {
@@ -2012,26 +2044,39 @@ function handleStartBackgroundLogin(event, params) {
       let queuedCancelled = false;
       const sharedKey = username ? sharedAccountKey(url, username) : "";
       const sharedProcs = mode === "subhistory" ? sharedSubaccountProcs : sharedFollowProcs;
-      const queuedProc = { _queued: true, kill() { queuedCancelled = true; } };
+      const queuedEmitter = new EventEmitter();
+      let queuedCompletion = null;
+      const cancelQueued = () => {
+        queuedCancelled = true;
+        if (activeBackgroundLogins[procKey] === queuedProc) delete activeBackgroundLogins[procKey];
+        if (sharedKey && sharedProcs[sharedKey] === queuedProc) delete sharedProcs[sharedKey];
+        queuedCompletion?.finish({ ok: false, error: "session_stopping" });
+      };
+      const queuedProc = {
+        _queued: true,
+        once: (...a) => queuedEmitter.once(...a),
+        removeListener: (...a) => queuedEmitter.removeListener(...a),
+        kill() { cancelQueued(); },
+      };
+      queuedCompletion = createSharedLoginCompletion(queuedProc);
+      sharedLoginCompletions.set(queuedProc, queuedCompletion);
       activeBackgroundLogins[procKey] = queuedProc;
       if (sharedKey) sharedProcs[sharedKey] = queuedProc;
       warmBrowserService.acquireSlot({ appRoot: cwd, electronExec: process.execPath })
         .then((release) => {
           if (queuedCancelled || isShuttingDown() || (sharedKey && sharedProcs[sharedKey] !== queuedProc)) {
-            if (activeBackgroundLogins[procKey] === queuedProc) delete activeBackgroundLogins[procKey];
-            if (sharedKey && sharedProcs[sharedKey] === queuedProc) delete sharedProcs[sharedKey];
+            cancelQueued();
             release();
             return;
           }
-          launchChild(release);
+          launchChild(release, queuedCompletion, queuedProc);
         })
         .catch(() => {
-          if (queuedCancelled || isShuttingDown()) {
-            if (activeBackgroundLogins[procKey] === queuedProc) delete activeBackgroundLogins[procKey];
-            if (sharedKey && sharedProcs[sharedKey] === queuedProc) delete sharedProcs[sharedKey];
+          if (queuedCancelled || isShuttingDown() || (sharedKey && sharedProcs[sharedKey] !== queuedProc)) {
+            cancelQueued();
             return;
           }
-          launchChild(() => {});
+          launchChild(() => {}, queuedCompletion, queuedProc);
         });
       return;
     }
@@ -2149,7 +2194,7 @@ function waitForSharedSubaccountSession(accountKey, sessionFile, timeoutMs = 160
     const check = () => {
       if (fs.existsSync(sessionFile) || child.exitCode !== null) finish();
     };
-    child.once("close", finish);
+    if (typeof child.once === "function") child.once("close", finish);
     pollTimer = setInterval(check, 100);
     timeoutTimer = setTimeout(finish, timeoutMs);
   });
@@ -2282,7 +2327,7 @@ function handleVerifyCurrentCredentials(params, role) {
         else if (event.type === "login_success") {
           const finalUrl = safeSessionEventUrl(event.rest);
           const expectedPaths = role === "member" ? ["/playerhk.jsp", "/select.jsp", "/index_ff.jsp"] : ["/subacc.jsp", "/member/member_tree.jsp", "/member_tree.jsp"];
-          terminal = finalUrl && new URL(finalUrl).origin === new URL(url).origin
+          terminal = finalUrl && isSameCtbSite(finalUrl, url)
             && expectedPaths.includes(new URL(finalUrl).pathname)
             ? { ok: true } : { ok: false, error: "unexpected_login_url" };
         }
@@ -2326,6 +2371,11 @@ function handleVerifyCurrentCredentials(params, role) {
             } catch (_) { return finishWithRelease({ ok: false, error: "session_save_failed" }); }
             try { keepAliveManager.register(key, role === "member" ? new URL("/playerhk.jsp", url).href : url, shared); } catch (_) {}
             if (role === "member") {
+              expiredFollowSessionVersions.delete(key);
+              try {
+                const recentMap = pendingFollowVerifications._recentSuccessAt || (pendingFollowVerifications._recentSuccessAt = new Map());
+                recentMap.set(key, Date.now());
+              } catch (_) {}
               syncCookiesToOpenStandaloneChrome({ cwd, url, username, planName, sessionPath: shared }).catch(() => {});
             }
             // Failed attempts remain input history; only confirmed authentication
@@ -2359,6 +2409,8 @@ function subaccountBelongsToPlan(username, url) {
       && (!cfg.subUrl || new URL(cfg.subUrl).origin === origin));
   } catch (_) { return false; }
 }
+
+const pendingSubaccountMemberFetches = new Map();
 
 function handleFetchSubaccountMembers(event, params) {
   if (isSharedClient || !getSharing().canUse()) return { ok: false, error: "本客户端不提供子帐号登录" };
@@ -2416,7 +2468,10 @@ function handleFetchSubaccountMembers(event, params) {
   const sessionFile = sharedSessionPath(sessionsDir, "subhistory", url, username || "sub");
   const keepAliveKey = sharedAccountKey(url, username || "sub");
 
-  return waitForSharedSubaccountSession(keepAliveKey, sessionFile).then(async readiness => {
+  const existingFetch = pendingSubaccountMemberFetches.get(keepAliveKey);
+  if (existingFetch) return existingFetch;
+
+  const fetchTask = waitForSharedSubaccountSession(keepAliveKey, sessionFile).then(async readiness => {
     if (readiness?.ok === false) return readiness;
     if (isShuttingDown()) return { ok: false, error: "app_closing" };
     // 与跟单帐号一致：先复用会话，失效后快速重登；明确要求刷新时才清理缓存。
@@ -2490,7 +2545,7 @@ function handleFetchSubaccountMembers(event, params) {
         if (!event || event.mode !== "fetch_members" || terminal) return;
         if (event.type === "login_success") {
           const finalUrl = safeSessionEventUrl(event.rest);
-          terminal = finalUrl && new URL(finalUrl).origin === new URL(url).origin
+          terminal = finalUrl && isSameCtbSite(finalUrl, url)
             && ["/subacc.jsp", "/member/member_tree.jsp", "/member_tree.jsp"].includes(new URL(finalUrl).pathname)
             ? { ok: true } : { ok: false, error: "unexpected_login_url" };
         } else if (event.type === "login_failed") {
@@ -2528,6 +2583,12 @@ function handleFetchSubaccountMembers(event, params) {
     } catch (_) { fail("spawn_error"); }
     });
   });
+  pendingSubaccountMemberFetches.set(keepAliveKey, fetchTask);
+  fetchTask.then(
+    () => { if (pendingSubaccountMemberFetches.get(keepAliveKey) === fetchTask) pendingSubaccountMemberFetches.delete(keepAliveKey); },
+    () => { if (pendingSubaccountMemberFetches.get(keepAliveKey) === fetchTask) pendingSubaccountMemberFetches.delete(keepAliveKey); },
+  );
+  return fetchTask;
 }
 
 function handleStartMemberHistory(event, params) {
@@ -2921,6 +2982,9 @@ function handleVerifyFollowLogin(event, params) {
           activityPath: "/playerhk.jsp",
         }).then((probeRes) => {
           if (probeRes.ok && !probeRes.isExpired) {
+            if (Array.isArray(probeRes.setCookies) && probeRes.setCookies.length > 0) {
+              updateSessionCookiesSync(sharedFollowFile, probeRes.setCookies, url, "verify_probe", { cwd, username, planName });
+            }
             expiredFollowSessionVersions.delete(keepAliveKey);
             try {
               const recentMap = pendingFollowVerifications._recentSuccessAt || (pendingFollowVerifications._recentSuccessAt = new Map());
@@ -2961,6 +3025,9 @@ function handleVerifyFollowLogin(event, params) {
                       activityPath: "/playerhk.jsp",
                     });
                     if (reProbe?.ok && !reProbe.isExpired) {
+                      if (Array.isArray(reProbe.setCookies) && reProbe.setCookies.length > 0) {
+                        updateSessionCookiesSync(sharedFollowFile, reProbe.setCookies, url, "verify_reprobe", { cwd, username, planName });
+                      }
                       expiredFollowSessionVersions.delete(keepAliveKey);
                       try {
                         const recentMap = pendingFollowVerifications._recentSuccessAt || (pendingFollowVerifications._recentSuccessAt = new Map());
@@ -3072,14 +3139,7 @@ function handleVerifyFollowLogin(event, params) {
             }
             if (event.type === "login_success") {
               const finalUrl = safeSessionEventUrl(event.rest);
-              let sameSite = false;
-              try {
-                const a = new URL(finalUrl), b = new URL(url);
-                const ha = a.hostname.toLowerCase().replace(/^www\./, "");
-                const hb = b.hostname.toLowerCase().replace(/^www\./, "");
-                sameSite = a.origin === b.origin || (a.protocol === b.protocol && (a.port || "") === (b.port || "") && ha === hb && (ha === "ctbwp.com" || ha === "ctb988.com" || ha === "ctb288.net"));
-              } catch (_) {}
-              terminal = finalUrl && sameSite
+              terminal = finalUrl && isSameCtbSite(finalUrl, url)
                 && ["/playerhk.jsp", "/select.jsp", "/index_ff.jsp"].includes(new URL(finalUrl).pathname)
                 ? { ok: true } : { ok: false, error: "unexpected_login_url" };
             } else if (event.type === "login_failed") {
@@ -3188,16 +3248,7 @@ function updateSessionCookiesSync(filePath, setCookies, targetUrl, tag = "ck", s
           });
         }
       } catch (_) {}
-      if (syncMeta && syncMeta.username && !isShuttingDown()) {
-        syncCookiesToOpenStandaloneChrome({
-          cwd: syncMeta.cwd,
-          url: targetUrl,
-          username: syncMeta.username,
-          planName: syncMeta.planName || "方案",
-          sessionPath: filePath,
-          refreshCookiesOnly: true,
-        }).catch(() => {});
-      }
+      // 绝不从后台向活着的桌面会员窗口倒灌覆写 Cookie（防新旧 Cookie 撞车踢窗）
       return true;
     }
     return false;
@@ -3267,20 +3318,56 @@ function registerOpenMemberWindowWatch({ cwd, url, username, planName, sessionPa
             } catch (_) {}
           }
         } else if (typeof handleVerifyFollowLogin === "function") {
-          // 后台通行证也同时失效时，直接触发一次自动核查重登（走单飞锁 + 超时禁瞎重登硬锁），拿到新证后自动同步给窗口跳回盘面
-          try {
-            const cfg = debugDb.loadPlanConfig(info.planName);
-            if (cfg && cfg.followAccount === info.username && cfg.followPwd && cfg.followPin) {
-              await handleVerifyFollowLogin({
-                planName: info.planName,
-                url: info.url,
-                username: info.username,
-                password: cfg.followPwd,
-                pin: cfg.followPin,
-                silent: true,
-              }).catch(() => {});
+          // 触发重登前先检查活窗是否真在登录页：若活窗仍在正常业务页，仅反拉 Cookie 更新本地会话并清过期标记，绝不触发重登顶掉活窗
+          let windowStillOnline = false;
+          if (typeof readLiveStateFromOpenStandaloneChrome === "function") {
+            const liveState = await readLiveStateFromOpenStandaloneChrome({
+              cwd: info.cwd,
+              url: info.url,
+              username: info.username,
+              planName: info.planName,
+            }).catch(() => null);
+            if (liveState?.open === true && !liveState.atLogin) {
+              windowStillOnline = true;
+              const targetSessionPath = activeSessionPath || sharedSessionPath(sessionsDir, "member", info.url, info.username);
+              try {
+                const pulled = await pullCookiesFromOpenStandaloneChrome({
+                  cwd: info.cwd,
+                  url: info.url,
+                  username: info.username,
+                  planName: info.planName,
+                  sessionPath: targetSessionPath,
+                }).catch(() => null);
+                if (pulled?.ok) {
+                  expiredFollowSessionVersions.delete(k);
+                  try {
+                    const mon = keepAliveManager?.monitors?.get(k);
+                    if (mon && mon.lastStatus === "expired") mon.lastStatus = "ok";
+                  } catch (_) {}
+                  try {
+                    const recentMap = pendingFollowVerifications._recentSuccessAt || (pendingFollowVerifications._recentSuccessAt = new Map());
+                    recentMap.set(k, Date.now());
+                  } catch (_) {}
+                }
+              } catch (_) {}
             }
-          } catch (_) {}
+          }
+          if (!windowStillOnline) {
+            // 后台通行证也同时失效且活窗确认不在正常业务页时，直接触发一次自动核查重登（走单飞锁 + 超时禁瞎重登硬锁），拿到新证后自动同步给窗口跳回盘面
+            try {
+              const cfg = debugDb.loadPlanConfig(info.planName);
+              if (cfg && cfg.followAccount === info.username && cfg.followPwd && cfg.followPin) {
+                await handleVerifyFollowLogin(null, {
+                  planName: info.planName,
+                  url: info.url,
+                  username: info.username,
+                  password: cfg.followPwd,
+                  pin: cfg.followPin,
+                  silent: true,
+                }).catch(() => {});
+              }
+            } catch (_) {}
+          }
         }
       }
       if (openMemberWindowWatchMap.size === 0 && openMemberWindowWatchTimer) {
@@ -3337,6 +3424,29 @@ async function handleFetchFollowPnl(params) {
   const keepAliveKey = sharedAccountKey(url, username);
   if (expiredFollowSessionVersions.get(keepAliveKey) === session.version) {
     return { ok: false, error: "session_expired", planName, username, origin: new URL(url).origin };
+  }
+  // 会员独立窗口打开期间，优先从本机活窗直接读实时盈亏（0 次网站 HTTP 请求）；读不到有效数字时自动回退原 /datastore 通道
+  if (username && typeof isStandaloneMemberWindowAlive === "function"
+      && typeof readLiveStateFromOpenStandaloneChrome === "function"
+      && isStandaloneMemberWindowAlive({ cwd, url, username, planName })) {
+    const liveState = await readLiveStateFromOpenStandaloneChrome({ cwd, url, username, planName }).catch(() => null);
+    if (liveState?.ok === true && liveState.pnl !== null && liveState.pnl !== undefined && String(liveState.pnl).trim() !== "") {
+      expiredFollowSessionVersions.delete(keepAliveKey);
+      if (typeof keepAliveManager !== "undefined" && keepAliveManager) {
+        if (!keepAliveManager.monitors?.has(keepAliveKey)) {
+          try { keepAliveManager.register(keepAliveKey, new URL("/playerhk.jsp", url).href, session.file); } catch (_) {}
+        }
+        keepAliveManager.seedLatestPnl?.(keepAliveKey, liveState.pnl, session.version);
+      }
+      return { ok: true, pnl: liveState.pnl, fromWindow: true, planName, username, origin: new URL(url).origin };
+    }
+    if (liveState?.open === true && !liveState.atLogin) {
+      // 活窗仍在正常业务页（如用户切到历史/注单页导致 pnl === null），优先返回最近缓存盈亏，避免立刻回退 HTTP 并在瞬时失败时误标会话过期
+      const cachedWhileOpen = keepAliveManager?.getLatestPnl?.(keepAliveKey, session.version, 5 * 60 * 1000);
+      if (cachedWhileOpen?.ok) {
+        return { ok: true, pnl: cachedWhileOpen.pnl, fromWindow: true, cached: true, planName, username, origin: new URL(url).origin };
+      }
+    }
   }
   if (typeof keepAliveManager !== "undefined" && keepAliveManager) {
     if (!keepAliveManager.monitors?.has(keepAliveKey)) {
@@ -3466,6 +3576,15 @@ async function handleReadFollowDisplay(params) {
     loadSession: (origin, account) => readFollowSessionState(sessionDirectory(app.getAppPath()), origin, account),
     readSnapshot: async ({ origin, account, market, purpose }) => {
       const cwd = app.getAppPath();
+      // 会员窗口开着时，优先从本机活窗直读 TRANS_DATA 实时实投与等待吃单（0 次网站 HTTP 请求）；读不到再无缝回退原通道
+      if (market && account && typeof isStandaloneMemberWindowAlive === "function"
+          && typeof readLiveTransactionsFromOpenStandaloneChrome === "function"
+          && isStandaloneMemberWindowAlive({ cwd, url: origin, username: account })) {
+        const winRes = await readLiveTransactionsFromOpenStandaloneChrome({ cwd, url: origin, username: account, market }).catch(() => null);
+        if (winRes?.ok === true && winRes.snapshot) {
+          return { ok: true, snapshot: winRes.snapshot, fromWindow: true };
+        }
+      }
       const res = await ownAccountReader.read({ origin, account, market, purpose, cwd,
         pythonCommand: getPythonCommand(cwd), env: getPythonEnv(), sessionDirectory: sessionDirectory(cwd) });
       if (res && res.ok === true && Array.isArray(res.setCookies) && res.setCookies.length > 0) {
@@ -3663,6 +3782,16 @@ function getFollowExecution() {
           const directory = sessionDirectory(cwd);
           const session = readFollowSessionState(directory, origin, account);
           if (!session) return { ok: false, error: "own_scan_unavailable" };
+          if (purpose === "display" && account && typeof isStandaloneMemberWindowAlive === "function"
+              && typeof readLiveTransactionsFromOpenStandaloneChrome === "function"
+              && isStandaloneMemberWindowAlive({ cwd, url: origin, username: account, planName: order?.planName || "" })) {
+            const winRes = await readLiveTransactionsFromOpenStandaloneChrome({
+              cwd, url: origin, username: account, planName: order?.planName || "", market: order,
+            }).catch(() => null);
+            if (winRes?.ok === true && winRes.snapshot) {
+              return { ok: true, snapshot: winRes.snapshot, fromWindow: true };
+            }
+          }
           const result = await ownAccountReader.read({ origin, account, purpose, signal,
             cwd, pythonCommand: getPythonCommand(cwd), env: getPythonEnv(), sessionDirectory: directory,
             ...(!order.play.endsWith("走地") && (order.reverse || purpose === "review" || purpose === "recovery") ? { market: order } : {}) });
@@ -3703,10 +3832,71 @@ function getFollowExecution() {
         }
       },
       validateRules: (order) => {
-        // 拆掉主进程二次重算差额核对锁：只校验方案存在且金额合法，避免分笔或取整细微差异误拦前端算好的注单；
-        // 同一方案相同注单（哪怕重启软件）防重投由本地持久化 SQLite 账本严格死守。
+        // 主进程轻量规则守门：仅核验静态确定性规则（方案存在、赛事范围 scopes、玩法卡片 enabled、
+        // 斋W/斋P allowW/allowP、单笔金额合法且不超过单笔上限、order.reverse 与方向一致性），
+        // 绝不重算累计差额、不误拦正常拆单分笔。
         const cfg = debugDb.loadPlanConfig(order.planName);
         if (!cfg) return { ok: false, reason: "plan_not_configured" };
+        const playUpper = String(order.play || "").toUpperCase().replace("PQ", "QP");
+        const base = FollowRules.basePlay(playUpper);
+        const isInRunning = FollowRules.isInRunningPlay(playUpper);
+        if (!["W", "P", "Q", "QP"].includes(base) || (isInRunning && !["W", "P"].includes(base))) {
+          return { ok: false, reason: "unsupported_play" };
+        }
+        const amt = Number(order.amount);
+        if (!Number.isSafeInteger(amt) || amt < 10 || amt % 10 !== 0) {
+          return { ok: false, reason: "invalid_order_amount" };
+        }
+        if (order.raceType && !FollowRules.marketType(order.raceType)) {
+          return { ok: false, reason: "rule_disabled" };
+        }
+        const isSg = FollowRules.sourceMarket({
+          raceType: order.raceType,
+          venue: order.venue,
+          event: order.raceType === "3S" ? "新加坡" : "香港",
+        }) === "3S";
+        const isOverseas = FollowRules.isOverseasMarket(order.raceType)
+          || (!isSg && /海外/.test(String(order.venue || "")));
+        const scopes = cfg.scopes || { hk: true, hkOverseas: true, minorSg: true };
+        if (isSg) {
+          if (scopes.minorSg === false) return { ok: false, reason: "rule_disabled" };
+        } else if (isOverseas) {
+          if (scopes.hkOverseas === false) return { ok: false, reason: "rule_disabled" };
+        } else {
+          if (scopes.hk === false) return { ok: false, reason: "rule_disabled" };
+        }
+        const panelType = isSg ? "minor" : "major";
+        const group = isInRunning ? "wp-inrunning"
+          : base === "Q" ? "zq"
+          : base === "QP" ? "fq"
+          : "wp";
+        const panelRules = cfg.rules && cfg.rules[panelType];
+        const betCard = panelRules ? panelRules[`${group}_bet`] : null;
+        const eatCard = panelRules ? panelRules[`${group}_eat`] : null;
+        const enabledCards = [];
+        if (betCard && betCard.enabled === true) enabledCards.push({ sourceSide: "bet", card: betCard });
+        if (eatCard && eatCard.enabled === true) enabledCards.push({ sourceSide: "eat", card: eatCard });
+        if (enabledCards.length === 0) return { ok: false, reason: "rule_disabled" };
+        const legAllowedCards = enabledCards.filter(({ card }) => {
+          if (group !== "wp") return true;
+          const allowW = !card.ignoreW && !card.zhaiP;
+          const allowP = !card.ignoreP && !card.zhaiW;
+          if (base === "W" && !allowW) return false;
+          if (base === "P" && !allowP) return false;
+          return true;
+        });
+        if (legAllowedCards.length === 0) return { ok: false, reason: "rule_disabled" };
+        // 注意：目标会员减仓/撤单归零时会发出反向平仓/对冲单，因此不在此处按单侧卡片强拦 order.reverse，
+        // 仅基于已启用的 legAllowedCards 校验单笔上限，避免误拦正常平仓/减仓单。
+        const singleMaxCandidates = legAllowedCards
+          .map(({ card }) => Number(card.singleMaxBet ?? cfg.singleMaxBet ?? 50000))
+          .filter((n) => Number.isFinite(n) && n >= 10);
+        const effectiveSingleMax = singleMaxCandidates.length > 0
+          ? Math.max(...singleMaxCandidates)
+          : Number(cfg.singleMaxBet ?? 50000);
+        if (Number.isFinite(effectiveSingleMax) && effectiveSingleMax >= 10 && amt > effectiveSingleMax) {
+          return { ok: false, reason: "order_amount_exceeds_single_max" };
+        }
         return { ok: true };
       },
       onPaused: (planName, reason, runToken) => {
@@ -3930,7 +4120,7 @@ async function sendFollowOrder(params, { canSubmit, amountConfirmation, delivery
         }
         const cfg = debugDb.loadPlanConfig(planName);
         if (cfg && cfg.followAccount === username && cfg.followPwd && cfg.followPin && typeof handleVerifyFollowLogin === "function") {
-          handleVerifyFollowLogin({
+          handleVerifyFollowLogin(null, {
             planName,
             url,
             username,

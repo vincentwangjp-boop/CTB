@@ -522,6 +522,7 @@ function syncSimulationMessages() {
 // 滚动记录只保留 3 类：投注信息、登录在线信息、投注失败信息；其余一律只写日志文件备查。
 function shouldShowConsoleMessage(message, statusClass) {
   const text = String(message || "");
+  if (/暂停扫描|暫停掃描|暂停跟投|暫停跟投|跟投中|目标扫描中|目標掃描中/.test(text)) return true;
   // 排除界面操作、自动转场、过场清理、扫描读取提示、过程废话及后台例行自动重接成功等杂项
   if (/正在打开|窗口已打开|已置顶|保存方案|已切换|运行记录已清空|自动转场|过场|清理|恢复扫描|已暂停|界面编辑|读取交易记录|未结算注单已消失|正在连接帐号|正在根据扫描注单实时跟投|正在核对登录/.test(text)) {
     return false;
@@ -566,7 +567,8 @@ function demoMessage(message, statusClass = "status-red", simulationOnly = false
         && (previous.dataset.simulationMessage === "true") === simulationOnly) {
       const count = Number(previous.dataset.repeatCount || 1) + 1;
       previous.dataset.repeatCount = String(count);
-      const isAutoReconnectOk = String(message).startsWith("[自动重接]") && String(message).includes("成功");
+      const isAutoReconnectOk = (String(message).startsWith("[自动重接]") && String(message).includes("成功"))
+        || /暂停跟投|暂停扫描|跟投中|目标扫描中|下注成功/.test(String(message));
       if (isAutoReconnectOk) {
         previous.querySelector(".console-time").textContent = `[${timeStr}]`;
         const repeat = previous.querySelector(".console-repeat");
@@ -1333,7 +1335,8 @@ async function initFollowDeduplicationFromDb(date, { render = true } = {}) {
             race: o.race,
             play: o.play,
             horse: o.horse,
-            amount: (o.direction === "bet" && o.submission_status === "submitted" && Number(o.submitted_amount) > 0 && !(Number(o.amount) > 0))
+            amount: ((o.direction === "bet" || (o.direction === "eat" && typeof FollowRules !== "undefined" && typeof FollowRules.isInRunningPlay === "function" && FollowRules.isInRunningPlay(o.play)))
+              && o.submission_status === "submitted" && Number(o.submitted_amount) > 0 && !(Number(o.amount) > 0))
               ? Number(o.submitted_amount)
               : o.amount,
             submittedAmount: o.submission_status === "submitted" ? o.submitted_amount : undefined,
@@ -1437,11 +1440,21 @@ function clearFollowDeduplication() {
 
 function collectPlanCardRules() {
   const rules = { major: {}, minor: {} };
+  const chkHk = document.getElementById("chk-scope-hk");
+  const chkOverseas = document.getElementById("chk-scope-hk-overseas");
+  const chkMinorSg = document.getElementById("chk-scope-minor-sg");
+  let existingPlanRules = null;
+  try {
+    if (typeof currentEditingPlan === "string" && currentEditingPlan && typeof planConfigs === "object" && planConfigs[currentEditingPlan]?.rules) {
+      existingPlanRules = planConfigs[currentEditingPlan].rules;
+    }
+  } catch (_) {}
   for (const panelType of ["major", "minor"]) {
     const panel = document.getElementById(`settings-${panelType}`);
     if (!panel) continue;
-    const scopeCheck = document.getElementById(panelType === "major" ? "chk-scope-hk" : "chk-scope-minor-sg");
-    const scopeEnabled = !scopeCheck || scopeCheck.checked;
+    const scopeEnabled = panelType === "major"
+      ? ((!chkHk && !chkOverseas) || Boolean(chkHk?.checked || chkOverseas?.checked))
+      : (!chkMinorSg || Boolean(chkMinorSg.checked));
     const boxes = panel.querySelectorAll(".major-event-box");
     boxes.forEach((box) => {
       const group = box.dataset.eventGroup;
@@ -1455,9 +1468,12 @@ function collectPlanCardRules() {
       const maxInp = box.querySelector("input.max-amt");
       const limitRow = [...box.querySelectorAll(".major-input-row")].find((row) => (row.querySelector(".row-label")?.textContent || "").includes("极限"));
       const limitInputs = limitRow ? [...limitRow.querySelectorAll("input")] : [];
+      const ignoreWInp = box.querySelector("input[data-ignore='w']");
+      const ignorePInp = box.querySelector("input[data-ignore='p']");
       const reverse = box.querySelector("input[data-field='reverse']") || box.querySelector(".major-checkbox-row input[type='checkbox']");
       const zhaiW = box.querySelector("input[data-zhai='w']");
       const zhaiP = box.querySelector("input[data-zhai='p']");
+      const prevCardRule = existingPlanRules?.[panelType]?.[key];
 
       const multVal = multInp && multInp.value.trim() !== "" ? parseFloat(multInp.value) : 0;
       const fixedVal = fixedInp && fixedInp.value.trim() !== "" ? parseFloat(fixedInp.value) : null;
@@ -1471,8 +1487,8 @@ function collectPlanCardRules() {
         multiplier: fixedAmount !== null ? null : (!isNaN(multVal) ? multVal : 0),
         fixedAmount,
         maxAmount: (!isNaN(maxVal) && maxVal > 0) ? maxVal : 0,
-        ignoreW: false,
-        ignoreP: false,
+        ignoreW: ignoreWInp ? Boolean(ignoreWInp.checked) : Boolean(prevCardRule?.ignoreW),
+        ignoreP: ignorePInp ? Boolean(ignorePInp.checked) : Boolean(prevCardRule?.ignoreP),
         reverse: Boolean(reverse && reverse.checked),
         zhaiW: Boolean(zhaiW && zhaiW.checked),
         zhaiP: Boolean(zhaiP && zhaiP.checked),
@@ -1507,8 +1523,9 @@ function restorePlanCardRules(planCfg) {
   for (const panelType of ["major", "minor"]) {
     const panel = document.getElementById(`settings-${panelType}`);
     if (!panel) continue;
-    const scopeCheck = panelType === "major" ? chkHk : chkMinorSg;
-    const scopeEnabled = !scopeCheck || scopeCheck.checked;
+    const scopeEnabled = panelType === "major"
+      ? ((!chkHk && !chkOverseas) || Boolean(chkHk?.checked || chkOverseas?.checked))
+      : (!chkMinorSg || Boolean(chkMinorSg.checked));
     const boxes = panel.querySelectorAll(".major-event-box");
     boxes.forEach((box) => {
       const group = box.dataset.eventGroup;
@@ -1581,6 +1598,16 @@ function loginSite(value) {
     const url = new URL(String(value || '').trim().replace(/^http:/i, 'https:'));
     return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url.origin : '';
   } catch (_) { return ''; }
+}
+
+function normalizeSiteOrigin(value) {
+  const site = loginSite(value);
+  if (!site) return '';
+  try {
+    const u = new URL(site);
+    const host = u.hostname.replace(/^www\./i, '');
+    return `${u.protocol}//${host}${u.port ? `:${u.port}` : ''}`;
+  } catch (_) { return site; }
 }
 
 function sourceAccountIdentity(account) {
@@ -2477,12 +2504,36 @@ const ownDisplayRefreshingPlans = new Set();
 const ownDisplayPendingForcePlans = new Set();
 const ownDisplayIdentityMismatches = new Set();
 const ownDisplayPostSubmitTimers = new Map();
+const ownDisplayPendingEatTimers = new Map();
+
+function schedulePendingEatOwnDisplayRefresh(planName, delayMs = 3000) {
+  if (!planName || typeof setTimeout !== "function") return;
+  const prev = ownDisplayPendingEatTimers.get(planName);
+  if (prev) clearTimeout(prev);
+  const effectiveDelay = Math.max(1000, Number(delayMs) || 3000);
+  const timer = setTimeout(() => {
+    if (ownDisplayPendingEatTimers.get(planName) === timer) ownDisplayPendingEatTimers.delete(planName);
+    if (typeof refreshOwnAccountDisplay === "function") {
+      void refreshOwnAccountDisplay(planName, { force: false, changed: false });
+    }
+  }, effectiveDelay);
+  if (typeof timer?.unref === "function") timer.unref();
+  ownDisplayPendingEatTimers.set(planName, timer);
+}
+
+function clearPendingEatOwnDisplayRefresh(planName) {
+  const prev = ownDisplayPendingEatTimers.get(planName);
+  if (prev) {
+    clearTimeout(prev);
+    ownDisplayPendingEatTimers.delete(planName);
+  }
+}
 
 function schedulePostSubmitOwnDisplayRefresh(planName, delayMs = 3000) {
   if (!planName || typeof setTimeout !== "function") return;
   const prev = ownDisplayPostSubmitTimers.get(planName);
   if (prev) clearTimeout(prev);
-  // 吃单成交转实投防抖同步：一波连续吃单停手 3 秒后合并同步 1 次（受 18 秒最小冷却 + 尾随补刷保护，兼顾几秒内更新与防踢）
+  // 吃单成交转实投防抖同步：一波连续吃单停手 3 秒后合并同步 1 次（开窗直读 3 秒 0 请求，关窗回退 15 秒续刷，pending 归零自动停刷）
   const effectiveDelay = Math.max(1000, Number(delayMs) || 3000);
   const timer = setTimeout(() => {
     if (ownDisplayPostSubmitTimers.get(planName) === timer) ownDisplayPostSubmitTimers.delete(planName);
@@ -2508,12 +2559,50 @@ async function refreshOwnAccountDisplay(planName, { force = false, changed = fal
   for (const row of [...(data.wp || []), ...(data.qpq || [])]) {
     const market = { raceDate: confirmedDateKey(row.raceDate || row.date), raceType: FollowRules.sourceMarket(row), venue: row.venue };
     if (!/^\d{4}-\d{2}-\d{2}$/.test(market.raceDate) || !market.raceType || !FollowRules.venueKey(market.venue,market.raceType)) continue;
-    scopes.set(JSON.stringify(market), {market,row});
+    const sk = JSON.stringify(market);
+    if (!scopes.has(sk)) scopes.set(sk, { market, row, rows: [row] });
+    else scopes.get(sk).rows.push(row);
   }
-  if (!scopes.size) return;
+  if (!scopes.size) {
+    clearPendingEatOwnDisplayRefresh(planName);
+    return;
+  }
+  const rowHasPendingEat = (r) => {
+    if (typeof FollowRules !== "undefined" && typeof FollowRules.isInRunningPlay === "function" && FollowRules.isInRunningPlay(r.play)) {
+      return false;
+    }
+    let website = null;
+    try { website = ownAccountWebsiteDisplay.lookup(origin, account, r); } catch (_) {}
+    if (website && Number(website.observedAt || 0) > 0 && website.pending !== null) {
+      if (Number(website.pending || 0) > 0) return true;
+      if (typeof queryConfirmedFollowAmount === "function") {
+        try {
+          const delta = queryConfirmedFollowAmount(account, planName, r.race, r.play, r.horse, r.event, r.venue, {
+            origin, date: r.raceDate || r.date, raceType: r.raceType, targetMember: cfg?.memberCode,
+            sinceAt: Number(website.observedAt || 0),
+          });
+          if (delta && Number(delta.pendingEat || 0) > 0) return true;
+        } catch (_) {}
+      }
+      return false;
+    }
+    if (Number(r.pending || 0) > 0) return true;
+    if (typeof queryConfirmedFollowAmount === "function") {
+      try {
+        const c = queryConfirmedFollowAmount(account, planName, r.race, r.play, r.horse, r.event, r.venue, {
+          origin, date: r.raceDate || r.date, raceType: r.raceType, targetMember: cfg?.memberCode,
+        });
+        if (c && Number(c.pendingEat || 0) > 0) return true;
+      } catch (_) {}
+    }
+    return false;
+  };
+  const marketHasPendingEat = (scopeRows) => scopeRows.some(rowHasPendingEat);
   ownDisplayRefreshingPlans.add(planName);
+  let anyPendingStillOpen = false;
+  let nextPendingDelayMs = Infinity;
   try {
-    for (const {market,row} of scopes.values()) {
+    for (const { market, row, rows: scopeRows } of scopes.values()) {
       const key = JSON.stringify([origin,account,market]);
       const startedAt = Date.now();
       if (ownDisplayScanReads.has(key)) {
@@ -2525,30 +2614,57 @@ async function refreshOwnAccountDisplay(planName, { force = false, changed = fal
         const afterWait = ownDisplayScopeState.get(key);
         if (afterWait?.ok && afterWait.at >= startedAt) {
           if (shouldRenderPlanUnsettled(planName)) renderPlanUnsettledTables(currentActivePlanName || planName);
+          if (marketHasPendingEat(scopeRows)) {
+            anyPendingStillOpen = true;
+            nextPendingDelayMs = Math.min(nextPendingDelayMs, afterWait.fromWindow ? 3000 : 15000);
+          }
           continue;
         }
       }
-      // 被动轮询 150 秒低频冷却；吃单后主动同步（force:true）按 18 秒最小间隔限流，且若撞在冷却期内自动挂尾随定时器到点立刻补刷，绝不卡等 2.5 分钟
+      // 被动轮询 150 秒低频冷却；若该市场仍有等待吃单（pending > 0），开窗直读每 3 秒（0 请求）、关窗回退每 15 秒自动续刷直至 pending 归零
       const prevState = ownDisplayScopeState.get(key);
       const existing = ownAccountWebsiteDisplay.lookup(origin,account,row);
       const hasVerified = Boolean(prevState?.ok && existing && !existing.actualUnverified);
       const sinceLastMs = prevState ? (Date.now() - prevState.at) : Infinity;
+      const hasPendingEat = marketHasPendingEat(scopeRows);
+      const isFromWindow = Boolean(prevState?.fromWindow);
       if (!force) {
-        if (hasVerified && (!changed || sinceLastMs < 150000)) continue;
-        if (prevState && !prevState.ok && sinceLastMs < 30000) continue;
-      } else if (hasVerified && sinceLastMs < 18000) {
-        schedulePostSubmitOwnDisplayRefresh(planName, 18000 - sinceLastMs + 250);
-        continue;
+        if (hasPendingEat) {
+          const pendingCooldownMs = isFromWindow ? 3000 : 15000;
+          if (hasVerified && sinceLastMs < pendingCooldownMs) {
+            anyPendingStillOpen = true;
+            nextPendingDelayMs = Math.min(nextPendingDelayMs, Math.max(1000, pendingCooldownMs - sinceLastMs + 150));
+            continue;
+          }
+          if (prevState && !prevState.ok && sinceLastMs < 15000) {
+            anyPendingStillOpen = true;
+            nextPendingDelayMs = Math.min(nextPendingDelayMs, Math.max(1000, 15000 - sinceLastMs + 150));
+            continue;
+          }
+        } else {
+          if (hasVerified && (!changed || sinceLastMs < 150000)) continue;
+          if (prevState && !prevState.ok && sinceLastMs < 30000) continue;
+        }
+      } else {
+        const forceCooldownMs = isFromWindow ? 3000 : 7000;
+        if (hasVerified && sinceLastMs < forceCooldownMs) {
+          schedulePostSubmitOwnDisplayRefresh(planName, forceCooldownMs - sinceLastMs + 250);
+          continue;
+        }
       }
       if (!existing) ownAccountWebsiteDisplay.markReading(origin,account,market);
       const pending = Promise.resolve().then(() => api.readFollowDisplay({planName,market,force})).catch(() => ({ok:false})).then(result => {
         if (!isRealBetModeActive || !getFollowAccountsSummary().some(item => item.origin === origin && item.account === account)) return;
         if (result?.ok === true && result.snapshot?.origin === origin && result.snapshot?.account === account
           && ownAccountWebsiteDisplay.update(result.snapshot)) {
-          ownDisplayScopeState.set(key, { ok: true, at: Date.now() });
+          ownDisplayScopeState.set(key, {
+            ok: true,
+            at: Date.now(),
+            fromWindow: Boolean(result.fromWindow || result.snapshot?.fromWindow),
+          });
           ownDisplayIdentityMismatches.delete(key);
         } else {
-          ownDisplayScopeState.set(key, { ok: false, at: Date.now() });
+          ownDisplayScopeState.set(key, { ok: false, at: Date.now(), fromWindow: false });
           ownAccountWebsiteDisplay.markUnavailable(origin,account,market);
           if (result?.error === 'own_scan_identity_mismatch') {
             ownDisplayIdentityMismatches.add(key);
@@ -2560,9 +2676,19 @@ async function refreshOwnAccountDisplay(planName, { force = false, changed = fal
       }).finally(() => { ownDisplayScanReads.delete(key); });
       ownDisplayScanReads.set(key, pending);
       await pending;
+      if (marketHasPendingEat(scopeRows)) {
+        anyPendingStillOpen = true;
+        const latestState = ownDisplayScopeState.get(key);
+        nextPendingDelayMs = Math.min(nextPendingDelayMs, latestState?.fromWindow ? 3000 : 15000);
+      }
     }
   } finally {
     ownDisplayRefreshingPlans.delete(planName);
+    if (isRealBetModeActive && anyPendingStillOpen && Number.isFinite(nextPendingDelayMs)) {
+      schedulePendingEatOwnDisplayRefresh(planName, nextPendingDelayMs);
+    } else {
+      clearPendingEatOwnDisplayRefresh(planName);
+    }
     if (ownDisplayPendingForcePlans.has(planName)) {
       ownDisplayPendingForcePlans.delete(planName);
       void refreshOwnAccountDisplay(planName, { force: true, changed: true });
@@ -2825,7 +2951,7 @@ function aggregateUnsettledDataForAccount(accountName) {
         if (isRealBetModeActive && typeof ownAccountWebsiteDisplay !== 'undefined' && ownAccountWebsiteDisplay)
           website = ownAccountWebsiteDisplay.lookup(accSummary.origin, accSummary.account, entry);
       } catch (_) {}
-      if (website) {
+      if (website && Number(website.observedAt || 0) > 0) {
         const isLiveEntry = typeof FollowRules !== 'undefined' && typeof FollowRules.isInRunningPlay === 'function' && FollowRules.isInRunningPlay(entry.play);
         const keepLocalInRunningActual = isLiveEntry && Number(website.actualBet || 0) === 0 && Number(entry.actualBet || 0) !== 0;
         const websiteAt = Number(website.observedAt || 0);
@@ -4626,8 +4752,7 @@ async function dispatchRealFollowOrders(planName) {
     // 仅限固定金额模式：同账号相同组合限额按固定金额全局封顶（倍数模式不受此勾选限制）
     const thisFixedCap = Number(cardRule?.fixedAmount || 0);
     if (cfg.globalAccountCap && signedDiff !== 0 && thisFixedCap > 0) {
-      const thisMax = Number(cardRule?.maxAmount || 0);
-      const globalMaxCap = (thisMax > 0 && thisMax < thisFixedCap) ? thisMax : thisFixedCap;
+      const globalMaxCap = thisFixedCap;
 
       if (globalMaxCap > 0) {
         // 4B: 吃和赌抵消合并算净额！
@@ -4637,7 +4762,10 @@ async function dispatchRealFollowOrders(planName) {
         const currentAccountNet = totalAccountConfirmed ? Number(totalAccountConfirmed.signedAmount || 0) : 0;
         const accountPendingEat = totalAccountConfirmed ? Number(totalAccountConfirmed.pendingEat || 0) : 0;
 
-        const inFlightAccountKey = JSON.stringify([origin, followAccount, item.raceDate || item.date || "", item.raceType || "", item.venue || "", cleanRace, cleanPlay, normHorseStr]);
+        const normalizedInFlightDate = typeof confirmedDateKey === "function"
+          ? confirmedDateKey(item.raceDate || item.date)
+          : (item.raceDate || item.date || "");
+        const inFlightAccountKey = JSON.stringify([origin, followAccount, normalizedInFlightDate, item.raceType || "", item.venue || "", cleanRace, cleanPlay, normHorseStr]);
         const inFlightSigned = globalAccountInFlightNetMap.get(inFlightAccountKey) || 0;
         const effectiveAccountNet = currentAccountNet + inFlightSigned;
 
@@ -4667,11 +4795,11 @@ async function dispatchRealFollowOrders(planName) {
     if (planComboInFlightKeys.has(comboKey)) {
       continue;
     }
-    // 网站讲过「超出限额」嘅马：停止该马后续投注（其他马照跟）。
+    // 网站讲过「超出限额」嘅马：停止该马同玩法同方向后续投注（其他马与其他玩法/方向照跟）。
     const stoppedHorses = typeof planLimitStoppedHorseKeys !== "undefined" && planLimitStoppedHorseKeys
       ? planLimitStoppedHorseKeys.get(planName) : null;
     const horseStopKey = JSON.stringify([item.raceDate || item.date || "", item.raceType || "",
-      item.venue || "", cleanRace, normHorseStr]);
+      item.venue || "", cleanRace, cleanPlay, sideTag, normHorseStr]);
     if (stoppedHorses && stoppedHorses.has(horseStopKey)) {
       continue;
     }
@@ -4760,15 +4888,45 @@ async function dispatchRealFollowOrders(planName) {
       let chunkIdx = 0;
       let successfulDiff = 0;
       let limitReducedRetried = false;
+      const normalizedChunkDate = typeof confirmedDateKey === "function"
+        ? confirmedDateKey(payload.raceDate || item.raceDate || item.date)
+        : (payload.raceDate || item.raceDate || item.date || "");
+      const inFlightAccountKey = JSON.stringify([origin, followAccount, normalizedChunkDate, item.raceType || "", item.venue || "", cleanRace, cleanPlay, normHorseStr]);
+      const totalReservedAmt = splitsToRun.reduce((sum, amt) => sum + Number(amt || 0), 0);
+      let remainingInFlightSigned = isFollowEat ? -totalReservedAmt : totalReservedAmt;
+      const adjustAccountInFlight = (delta) => {
+        if (!delta) return;
+        const cur = (globalAccountInFlightNetMap.get(inFlightAccountKey) || 0) + delta;
+        if (cur === 0) globalAccountInFlightNetMap.delete(inFlightAccountKey);
+        else globalAccountInFlightNetMap.set(inFlightAccountKey, cur);
+      };
+      const releaseInFlightDelta = (delta) => {
+        if (!delta || remainingInFlightSigned === 0) return;
+        const actualDelta = Math.sign(delta) === Math.sign(remainingInFlightSigned)
+          ? (Math.abs(delta) > Math.abs(remainingInFlightSigned) ? remainingInFlightSigned : delta)
+          : 0;
+        if (!actualDelta) return;
+        remainingInFlightSigned -= actualDelta;
+        adjustAccountInFlight(-actualDelta);
+      };
+      const releaseAllRemainingInFlight = () => {
+        if (remainingInFlightSigned === 0) return;
+        const rest = remainingInFlightSigned;
+        remainingInFlightSigned = 0;
+        adjustAccountInFlight(-rest);
+      };
+      adjustAccountInFlight(remainingInFlightSigned);
       const sendNextChunk = () => {
         // A pause/restart invalidates the captured token, including successful late callbacks.
         if (!activePlanMonitors[planName] || planFollowRunTokens[planName] !== runToken || !isRealBetModeActive
             || getRealScanToken(planName) !== scanToken) {
+          releaseAllRemainingInFlight();
           planInFlightOrderKeys.delete(orderKey);
           planComboInFlightKeys.delete(comboKey);
           return;
         }
         if (chunkIdx >= splitsToRun.length) {
+          releaseAllRemainingInFlight();
           planInFlightOrderKeys.delete(orderKey);
           planComboInFlightKeys.delete(comboKey);
           if (successfulDiff > 0) {
@@ -4777,17 +4935,7 @@ async function dispatchRealFollowOrders(planName) {
           return;
         }
         const chunkAmt = splitsToRun[chunkIdx];
-        const inFlightAccountKey = JSON.stringify([origin, followAccount, payload.raceDate || item.raceDate || item.date || "", item.raceType || "", item.venue || "", cleanRace, cleanPlay, normHorseStr]);
         const chunkSigned = isFollowEat ? -chunkAmt : chunkAmt;
-        globalAccountInFlightNetMap.set(inFlightAccountKey, (globalAccountInFlightNetMap.get(inFlightAccountKey) || 0) + chunkSigned);
-        let inFlightReleased = false;
-        const releaseInFlight = () => {
-          if (inFlightReleased) return;
-          inFlightReleased = true;
-          const cur = (globalAccountInFlightNetMap.get(inFlightAccountKey) || 0) - chunkSigned;
-          if (cur === 0) globalAccountInFlightNetMap.delete(inFlightAccountKey);
-          else globalAccountInFlightNetMap.set(inFlightAccountKey, cur);
-        };
         payload.amount = chunkAmt;
         payload.operationKey = JSON.stringify([
           payload.raceDate || new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Shanghai" }), payload.raceType,
@@ -4796,7 +4944,7 @@ async function dispatchRealFollowOrders(planName) {
           "net-target-v2", ledgerRevision + chunkIdx,
         ]);
         const handleSubmissionError = (err) => {
-          releaseInFlight();
+          releaseAllRemainingInFlight();
           planInFlightOrderKeys.delete(orderKey);
           planComboInFlightKeys.delete(comboKey);
           if (successfulDiff > 0) {
@@ -4820,13 +4968,14 @@ async function dispatchRealFollowOrders(planName) {
           }
           demoMessage(`[${planName}] 单笔提交超时或网络异常 (R${cleanRace} ${cleanPlay} ${horses.join("-")})，方案保持跟投，交由3秒扫描核对未结算/挂单。`, "status-orange");
         };
+        const sentAt = Date.now();
         let submission;
         try { submission = api.submitFollowOrder(payload); }
         catch (err) { handleSubmissionError(err); return; }
         if (submission === null || submission === undefined) { handleSubmissionError(); return; }
         Promise.resolve(submission).then((res) => {
-          releaseInFlight();
           if (res && res.ok) {
+            releaseInFlightDelta(chunkSigned);
             successfulDiff += chunkAmt;
             const newSubmitted = alreadySubmitted + (isFollowEat ? -successfulDiff : successfulDiff);
             planComboSubmittedAmounts.set(comboKey, Math.abs(newSubmitted));
@@ -4839,12 +4988,21 @@ async function dispatchRealFollowOrders(planName) {
               || (typeof res.receiptId === "string" && res.receiptId.trim().length > 0)
               || res.confirmationKind !== "unsettled_amount"
             );
+            const isInRunning = typeof FollowRules !== "undefined" && typeof FollowRules.isInRunningPlay === "function"
+              && FollowRules.isInRunningPlay(cleanPlay);
             const immediateMatchedAmount = res.confirmationKind === "unsettled_amount"
-              ? (Number(res.matchedCents) > 0 ? Number(res.matchedCents) / 100 : (!isFollowEat && siteConfirmed ? chunkAmt : 0))
+              ? (Number(res.matchedCents) > 0 ? Number(res.matchedCents) / 100 : ((!isFollowEat || isInRunning) && siteConfirmed ? chunkAmt : 0))
               : chunkAmt;
-            const immediateWaitingAmount = res.waitingCents !== undefined
-              ? Number(res.waitingCents) / 100
-              : (isFollowEat && res.confirmationKind === "unsettled_amount" && !(Number(res.matchedCents) > 0) && siteConfirmed ? chunkAmt : undefined);
+            const immediateWaitingAmount = isFollowEat && isInRunning && siteConfirmed
+              ? 0
+              : (res.waitingCents !== undefined
+                ? Number(res.waitingCents) / 100
+                : (isFollowEat && res.confirmationKind === "unsettled_amount" && !(Number(res.matchedCents) > 0) && siteConfirmed ? chunkAmt : undefined));
+            const prevActualBeforeChunk = queryConfirmedFollowAmount(followAccount, planName, cleanRace, cleanPlay, normHorseStr,
+              item.event, item.venue, { origin, date: payload.raceDate, raceType: payload.raceType, targetMember: payload.targetMember });
+            const hadPriorStake = Boolean(
+              prevActualBeforeChunk && (Math.abs(Number(prevActualBeforeChunk.amount || 0)) > 0 || Number(prevActualBeforeChunk.pendingEat || 0) > 0)
+            );
             if (typeof recordConfirmedFollowOrder === "function") {
               recordConfirmedFollowOrder({
                 account: followAccount,
@@ -4864,7 +5022,7 @@ async function dispatchRealFollowOrders(planName) {
                 isEat: isFollowEat,
                 event: item.event, raceType:payload.raceType,
                 venue: item.venue,
-                liveAt: Date.now(),
+                liveAt: sentAt,
               });
             }
 
@@ -4879,8 +5037,9 @@ async function dispatchRealFollowOrders(planName) {
             } else {
               const raceNum = String(cleanRace || "").replace(/^R/i, "");
               const eatTag = isFollowEat ? "(吃)" : "(赌)";
-              const splitTag = splitsToRun.length > 1 ? `(${chunkIdx + 1}/${splitsToRun.length})` : "";
-              const orderMessage = `[${planName}] 第${raceNum}场${cleanPlay}${horses.join("-")}${eatTag}应投${chunkAmt}，下注成功${splitTag}`;
+              const splitTag = "";
+              const amtVerb = hadPriorStake ? "加注" : "应投";
+              const orderMessage = `[${planName}] 第${raceNum}场${cleanPlay}${horses.join("-")}${eatTag}${amtVerb}${chunkAmt}，下注成功${splitTag}`;
               const discountText = Number(discount) === 100 ? "" : ` (折头:${discount}%)`;
               demoMessage(orderMessage + discountText, "status-green", false, orderMessage);
             }
@@ -4928,6 +5087,7 @@ async function dispatchRealFollowOrders(planName) {
             const errMsg = rawSiteMsg && !baseErrMsg.includes(rawSiteMsg) ? `${baseErrMsg}（网站反馈：${rawSiteMsg}）` : baseErrMsg;
             const sameRun = planFollowRunTokens[planName] === runToken;
             if (!sameRun && res && res.status !== "unknown") {
+              releaseAllRemainingInFlight();
               demoMessage(`[${planName}] 旧轮跟投任务已结束：${errMsg} (R${cleanRace} ${cleanPlay} ${horses.join("-")})，不影响重新启动的跟投。`, "status-orange");
               return;
             }
@@ -4943,7 +5103,10 @@ async function dispatchRealFollowOrders(planName) {
               if (typeof planSubmittedOrderKeys !== "undefined") {
                 planSubmittedOrderKeys.add(orderKey);
               }
-              if (res.reason === "race_closed" || res.reason === "race_started") return;
+              if (res.reason === "race_closed" || res.reason === "race_started") {
+                releaseAllRemainingInFlight();
+                return;
+              }
             } else if (isUncertain) {
               if (typeof planUncertainOrderKeys !== "undefined" && planUncertainOrderKeys) {
                 planUncertainOrderKeys.set(comboKey, planName);
@@ -4989,6 +5152,8 @@ async function dispatchRealFollowOrders(planName) {
               const reducedAmt = Number.isFinite(rawRem) && rawRem >= 10 ? Math.floor(rawRem / 10) * 10 : 0;
               if (!limitReducedRetried && reducedAmt >= 10 && reducedAmt < chunkAmt) {
                 limitReducedRetried = true;
+                const reducedSigned = isFollowEat ? -reducedAmt : reducedAmt;
+                releaseInFlightDelta(remainingInFlightSigned - reducedSigned);
                 splitsToRun[chunkIdx] = reducedAmt;
                 splitsToRun.length = chunkIdx + 1;
                 planInFlightOrderKeys.add(orderKey);
@@ -4997,18 +5162,19 @@ async function dispatchRealFollowOrders(planName) {
                 sendNextChunk();
                 return;
               }
-              // 网站明确回「超出限额」：停止呢只马嘅后续投注，唔再自动重试；其他马照跟。
+              releaseAllRemainingInFlight();
+              // 网站明确回「超出限额」：停止呢只马同玩法同方向嘅后续投注，唔再自动重试；其他马及其他玩法/方向照跟。
               // 注意：不写入 planSubmittedOrderKeys，这样用户在网站调高限额后暂停再点跟投即可立即补跟。
               if (typeof planRejectedCooldownMap !== "undefined" && planRejectedCooldownMap) {
                 planRejectedCooldownMap.set(comboKey, Date.now() + 3600000);
               }
               if (typeof planLimitStoppedHorseKeys !== "undefined" && planLimitStoppedHorseKeys) {
                 if (!planLimitStoppedHorseKeys.has(planName)) planLimitStoppedHorseKeys.set(planName, new Set());
-                planLimitStoppedHorseKeys.get(planName).add(JSON.stringify([item.raceDate || item.date || "",
-                  item.raceType || "", item.venue || "", cleanRace, normHorseStr]));
+                planLimitStoppedHorseKeys.get(planName).add(horseStopKey);
               }
               demoMessage(`[${planName}] 网站回覆超出限额，已停止 ${normHorseStr} 号投注 (R${cleanRace} ${cleanPlay})${rawSiteMsg ? `（网站反馈：${rawSiteMsg}）` : ""}；其他马照常跟。`, "status-red");
             } else {
+              releaseAllRemainingInFlight();
               const isAccountBlock = res?.reason === "account_restricted" || res?.reason === "insufficient_balance";
               const retryCooldownMs = isAccountBlock ? 30000 : 3000;
               const retryCooldownSec = Math.round(retryCooldownMs / 1000);
@@ -5021,6 +5187,7 @@ async function dispatchRealFollowOrders(planName) {
                 demoMessage(`[${planName}] 真实注单未能呈交: ${errMsg} (R${cleanRace} ${cleanPlay} ${horses.join("-")})，${retryCooldownSec}秒后自动重试${isAccountBlock ? "（解限后点开始跟投可立即补投）" : ""}`, "status-orange");
               }
             }
+            releaseAllRemainingInFlight();
           }
         }).catch(handleSubmissionError);
       };
@@ -5067,7 +5234,7 @@ function startPlanFollowing(planName, row) {
 
     const api = typeof window !== "undefined" && (window.ctb988 || window.ctb988Api);
     if (typeof isRealBetModeActive !== "undefined" && isRealBetModeActive && api && typeof api.submitFollowOrder === "function") {
-      demoMessage(`[${planName}] 正在根据扫描注单实时跟投`, "status-green");
+      demoMessage(`[${planName}] 跟投中...`, "status-green");
       const realInterval = typeof setInterval === "function" ? setInterval(() => {
         if (activePlanMonitors[planName] !== realInterval) return;
         if (!planFollowRunTokens[planName] || !isRealBetModeActive) {
@@ -5208,6 +5375,12 @@ function startPlanFollowing(planName, row) {
           "invalid_credentials",
           "wrong_password",
           "wrong_pin",
+          "password_incorrect",
+          "pin_rejected",
+          "auth_rejected",
+          "site_shield",
+          "captcha_rejected",
+          "credentials_not_verified",
           "account_locked",
           "invalid_params",
           "app_closing",
@@ -5319,7 +5492,7 @@ function requestPlanFollowPause(planName, runToken, api) {
   } catch (_) { unconfirmed(); }
 }
 
-function stopPlanFollowing(planName, row) {
+function stopPlanFollowing(planName, row, { silent = true } = {}) {
   if (typeof plansAutoResumeFollowAfterSharedOnline !== "undefined") {
     plansAutoResumeFollowAfterSharedOnline.delete(planName);
   }
@@ -5368,7 +5541,15 @@ function stopPlanFollowing(planName, row) {
     }
   }
   syncPlanPnlIdleState(planName, row);
-  demoMessage(`[${planName}] 本地跟投已暂停。`, "status-demo");
+  if (!silent) {
+    const nowMs = Date.now();
+    const prevPauseTs = stopPlanFollowing._lastMsgAt?.get?.(planName) || 0;
+    if (!stopPlanFollowing._lastMsgAt) stopPlanFollowing._lastMsgAt = new Map();
+    if (nowMs - prevPauseTs > 1500) {
+      stopPlanFollowing._lastMsgAt.set(planName, nowMs);
+      demoMessage(`[${planName}] 暂停跟投`, "status-demo");
+    }
+  }
 }
 
 // ==========================================
@@ -5426,8 +5607,8 @@ function beginPnlRead(sourceKey) {
 function pnlAccountKey(creds) {
   const account = String(creds?.followAccount || "").trim();
   if (!account) return "";
-  try { return `${new URL(creds.followUrl || "https://www.ctb288.net").origin}\n${account}`; }
-  catch (_) { return ""; }
+  const site = normalizeSiteOrigin(creds?.followUrl || "https://www.ctb288.net");
+  return site ? `${site}\n${account}` : "";
 }
 
 function planPnlAccess(planName, sourceKey) {
@@ -5674,6 +5855,7 @@ function startGlobalPnlRefresher() {
       const cached = planPnlCache(planName, row, key);
       const cell = row.querySelector(".col-pl");
       if (cell) paintPlanPnlCell(cell, cached);
+      if (cached?.state === "logging-in") continue;
       if (!shouldPollPlanPnl(planName, row, access, now)) continue;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push({ planName, access, pendingLogin: cached?.state === "logging-in" ? cached : null,
@@ -5833,12 +6015,18 @@ document.getElementById("demo-pause").addEventListener("click", () => {
     const toggleBtn = row.querySelector(".btn-plan-toggle");
     const badge = row.querySelector(".plan-status-badge");
 
+    const wasScanning = Boolean(btnMember && btnMember.dataset.scanning === "true");
+    const wasFollowing = Boolean(
+      (badge && (badge.textContent || "").includes("跟单中"))
+      || activePlanActivators[planName]
+      || activePlanMonitors[planName]
+    );
     planScanStartAttempts.delete(planName);
     finishPlanPnlLogin(planName, false, row);
     if (typeof planScanReconnectCooldown !== "undefined") {
       planScanReconnectCooldown.set(planName, Date.now() + 86400000);
     }
-    if (btnMember && btnMember.dataset.scanning === "true") {
+    if (wasScanning) {
       btnMember.dataset.scanning = "false";
       btnMember.textContent = "开始扫描";
       btnMember.classList.remove("btn-ready-green", "btn-scanning");
@@ -5850,7 +6038,12 @@ document.getElementById("demo-pause").addEventListener("click", () => {
         } catch (_) { unconfirmed(); }
       }
     }
-    stopPlanFollowing(planName, row);
+    stopPlanFollowing(planName, row, { silent: true });
+    if (wasFollowing) {
+      demoMessage(`[${planName}] 暂停跟投`, "status-demo");
+    } else if (wasScanning) {
+      demoMessage(`[${planName}] 暂停扫描`, "status-demo");
+    }
     if (badge && !(badge.textContent || "").includes("结果待确认")) {
       badge.className = "pill-badge pill-red plan-status-badge";
       badge.textContent = "已暂停";
@@ -6081,7 +6274,7 @@ function bindDemoPlanTableEvents() {
         const isRunning = badge.textContent.includes("跟单中") || badge.textContent.includes("演示中")
           || activePlanActivators[plan] || activePlanMonitors[plan];
         if (isRunning) {
-          stopPlanFollowing(plan, row);
+          stopPlanFollowing(plan, row, { silent: false });
         } else {
           startPlanFollowing(plan, row);
         }
@@ -6118,7 +6311,7 @@ function bindDemoPlanTableEvents() {
         btn.classList.remove("btn-ready-green", "btn-scanning");
 
         // 联动停止该方案跟投
-        stopPlanFollowing(plan, row);
+        stopPlanFollowing(plan, row, { silent: true });
 
         const badge = row ? row.querySelector(".plan-status-badge") : null;
         if (badge && !badge.textContent.includes("结果待确认")) {
@@ -6138,7 +6331,7 @@ function bindDemoPlanTableEvents() {
               .then(result => { if (result?.ok !== true) unconfirmed(); }, unconfirmed);
           } catch (_) { unconfirmed(); }
         } else { unconfirmed(); }
-        demoMessage(`[${plan}] 本地扫描与跟投已停止；后台停止状态以确认结果为准。`, "status-demo");
+        demoMessage(`[${plan}] 暂停扫描`, "status-demo");
         return;
       }
 
@@ -6184,7 +6377,7 @@ function bindDemoPlanTableEvents() {
           const shouldResumeFollow = plansAutoResumeFollowAfterSharedOnline.has(plan)
             || Boolean(planFollowRunTokens[plan] || activePlanActivators[plan] || activePlanMonitors[plan]);
           finishPlanPnlLogin(plan, false, row);
-          stopPlanFollowing(plan, row);
+          stopPlanFollowing(plan, row, { silent: true });
           plansWaitingSharedOnline.add(plan);
           if (shouldResumeFollow) plansAutoResumeFollowAfterSharedOnline.add(plan);
           if (btn) { btn.dataset.scanning = "true"; btn.textContent = "停止扫描"; btn.classList.remove("btn-ready-green"); btn.classList.add("btn-scanning"); }
@@ -6242,7 +6435,7 @@ function bindDemoPlanTableEvents() {
       const followAlreadyOnline = Boolean(hasFollowAccount && sourceKey && !reconnect
         && (loggedInFollowAccounts.has(sourceKey) || accountFollowPnlCache.get(sourceKey)?.state === "current"));
       demoMessage(hasFollowAccount
-        ? (followAlreadyOnline ? `[${plan}] 跟单帐号已在线，正在扫描注单...` : `[${plan}] 正在连接帐号并扫描注单...`)
+        ? (followAlreadyOnline ? `[${plan}] 目标扫描中...` : `[${plan}] 正在连接帐号并扫描注单...`)
         : `[${plan}] 未配置跟单账号，正在扫描目标会员未结算记录…`, "status-green");
 
       // Source login first probes the saved session; only an expired session relogs.
@@ -6516,7 +6709,7 @@ if (typeof window !== "undefined" && window.ctb988 && typeof window.ctb988.onSes
     const accountTag = accountName ? ` [${accountName}]` : "";
     if (mode === "member" && (type === "login_success" || type === "login_failed")
       && accountName === planCreds?.followAccount
-      && (!event.url || loginSite(event.url) === loginSite(planCreds.followUrl || "https://www.ctb288.net"))) {
+      && (!event.url || normalizeSiteOrigin(event.url) === normalizeSiteOrigin(planCreds.followUrl || "https://www.ctb288.net"))) {
       const sk = pnlAccountKey(planCreds);
       if (sk) {
         if (type === "login_success") loggedInFollowAccounts.add(sk);
@@ -8376,9 +8569,9 @@ function startSilentStartupLoginWarmup() {
       } catch (_) {}
     }
     for (const item of followQueue) {
-      let sourceKey = "";
-      try { sourceKey = `${new URL(item.url).origin}\n${item.username}`; } catch (_) {}
-      if (sourceKey) setAccountPnlLoggingInState(sourceKey, "logging-in");
+      const sourceKey = typeof pnlAccountKey === "function"
+        ? pnlAccountKey({ followUrl: item.url, followAccount: item.username })
+        : "";
       try {
         const res = await api.verifyFollowLogin({
           username: item.username,
@@ -8387,23 +8580,18 @@ function startSilentStartupLoginWarmup() {
           url: item.url,
           planName: item.planName,
           forceRefresh: false,
+          silent: true,
         });
         if (sourceKey) {
           if (res?.ok) {
             loggedInFollowAccounts.add(sourceKey);
             if (typeof rememberVerifiedFollowAccount === "function") rememberVerifiedFollowAccount(sourceKey);
-            setAccountPnlLoggingInState(sourceKey, "reading");
-          } else {
-            setAccountPnlLoggingInState(sourceKey, "logged-out");
-            if (["password_incorrect", "pin_rejected", "auth_rejected"].includes(String(res?.error || ""))) {
-              loggedInFollowAccounts.delete(sourceKey);
-              if (typeof forgetVerifiedFollowAccount === "function") forgetVerifiedFollowAccount(sourceKey);
-            }
+          } else if (["password_incorrect", "pin_rejected", "auth_rejected"].includes(String(res?.error || ""))) {
+            loggedInFollowAccounts.delete(sourceKey);
+            if (typeof forgetVerifiedFollowAccount === "function") forgetVerifiedFollowAccount(sourceKey);
           }
         }
-      } catch (_) {
-        if (sourceKey) setAccountPnlLoggingInState(sourceKey, "logged-out");
-      }
+      } catch (_) {}
     }
   })();
 }
@@ -8873,7 +9061,7 @@ async function checkPlanRulesAgainstAccountLimits(planName, existingPlanName) {
     ["wp-inrunning_eat", "wp-inrunning", "EAT", "WP走地(吃)"],
   ];
   const liveBuckets = (typeof livePlanUnsettledData !== "undefined" && (livePlanUnsettledData?.[planName] || livePlanUnsettledData?.[existingPlanName])) || null;
-  const liveOrders = liveBuckets ? [...(liveBuckets.wp || []), ...(liveBuckets.q || []), ...(liveBuckets.inrunning || [])] : [];
+  const liveOrders = liveBuckets ? [...(liveBuckets.wp || []), ...(liveBuckets.qpq || [])] : [];
   for (const panelType of ["major", "minor"]) {
     const panelRules = rules?.[panelType];
     const panelLimits = limits?.[panelType];
@@ -9546,6 +9734,13 @@ if (btnValidateFollow) {
           }
           demoMessage(`【✔ 跟单帐号 [${accountName}] 登录成功，已保存帐号与密码、PIN】`, "status-green");
           const sourceKey = pnlAccountKey({ followUrl: url, followAccount: accountName });
+          if (sourceKey) {
+            loggedInFollowAccounts.add(sourceKey);
+            if (typeof rememberVerifiedFollowAccount === "function") rememberVerifiedFollowAccount(sourceKey);
+          }
+          const reconnectKey = JSON.stringify([normalizeSiteOrigin(url), accountName]);
+          if (typeof followWatchdogBlocked !== "undefined" && followWatchdogBlocked) followWatchdogBlocked.delete(reconnectKey);
+          if (typeof followReconnectFailStreak !== "undefined" && followReconnectFailStreak) followReconnectFailStreak.delete(reconnectKey);
           const access = planPnlAccess(planName, pnlAccountKey(planConfigs[planName]));
           if (access?.sourceKey === sourceKey && typeof window.ctb988?.fetchFollowPnl === "function") {
             const version = beginPnlRead(sourceKey);
@@ -10173,14 +10368,16 @@ function bindZhaiExclusion() {
 bindZhaiExclusion();
 
 function bindEventScopePlaySwitches() {
-  for (const [panelType, scopeId] of [["major", "chk-scope-hk"], ["minor", "chk-scope-minor-sg"]]) {
-    const scope = document.getElementById(scopeId);
+  for (const [panelType, scopeIds] of [["major", ["chk-scope-hk", "chk-scope-hk-overseas"]], ["minor", ["chk-scope-minor-sg"]]]) {
+    const scopes = scopeIds.map((id) => document.getElementById(id)).filter(Boolean);
     const panel = document.getElementById(`settings-${panelType}`);
-    if (!scope || !panel) continue;
+    if (!scopes.length || !panel) continue;
+    const isAnyScopeChecked = () => scopes.some((s) => s.checked);
     const headers = [...panel.querySelectorAll(".major-box-header input[type='checkbox']")];
-    scope.addEventListener("change", () => {
+    const onScopeChange = () => {
+      const anyOn = isAnyScopeChecked();
       for (const header of headers) {
-        if (scope.checked) {
+        if (anyOn) {
           if (header.dataset.enabledWhenScopeOn !== undefined) {
             header.checked = header.dataset.enabledWhenScopeOn === "true";
             delete header.dataset.enabledWhenScopeOn;
@@ -10190,12 +10387,15 @@ function bindEventScopePlaySwitches() {
           header.checked = false;
         }
       }
-    });
+    };
+    for (const scope of scopes) {
+      scope.addEventListener("change", onScopeChange);
+    }
     for (const header of headers) {
       header.addEventListener("change", () => {
-        if (!header.checked || scope.checked) return;
+        if (!header.checked || isAnyScopeChecked()) return;
         // A single selected play opens its master without reviving other plays.
-        scope.checked = true;
+        scopes[0].checked = true;
         for (const item of headers) delete item.dataset.enabledWhenScopeOn;
       });
     }
@@ -10206,7 +10406,7 @@ bindEventScopePlaySwitches();
 function bindReverseDiscountSwap() {
   const panels = document.querySelectorAll ? document.querySelectorAll("#settings-major, #settings-minor") : [];
   const targetPanels = (panels && panels.length > 0) ? panels : [document];
-  const groups = ["wp", "zq", "fq"];
+  const groups = ["wp", "zq", "fq", "wp-inrunning"];
 
   targetPanels.forEach((panel) => {
     groups.forEach((group) => {
@@ -10221,8 +10421,8 @@ function bindReverseDiscountSwap() {
 
       if (!betDiscountInput || !betReverseCheck || !eatDiscountInput || !eatReverseCheck) return;
 
-      const betDefault = "100";
-      const eatDefault = group === "wp" ? "78" : "81";
+      const betDefault = group === "wp-inrunning" ? (betDiscountInput.defaultValue || "120") : "100";
+      const eatDefault = group === "wp-inrunning" ? (eatDiscountInput.defaultValue || "120") : (group === "wp" ? "78" : "81");
 
       betReverseCheck.addEventListener("change", () => {
         if (betReverseCheck.checked) {
@@ -10531,20 +10731,19 @@ function bindBatchMultiplier() {
     batchModal.hidden = false;
     const opening = { editor: typeof currentEditingPlan !== "undefined" ? currentEditingPlan : null };
     batchOpening = opening;
-    if (typeof setTimeout === "function") {
-      setTimeout(() => {
-        const editor = typeof currentEditingPlan !== "undefined" ? currentEditingPlan : null;
-        if (batchOpening !== opening || batchModal.hidden || editor !== opening.editor) return;
-        if (typeof batchModal.contains === "function" && batchModal.contains(document.activeElement)) return;
-        if (fixedInp && fixedInp.value) {
-          fixedInp.focus();
-        } else if (input && input.value) {
-          input.focus();
-        } else if (maxInp) {
-          maxInp.focus();
-        }
-      }, 50);
-    }
+    const focusBatchTarget = () => {
+      const editor = typeof currentEditingPlan !== "undefined" ? currentEditingPlan : null;
+      if (batchOpening !== opening || batchModal.hidden || editor !== opening.editor) return;
+      if (typeof batchModal.contains === "function" && batchModal.contains(document.activeElement)) return;
+      if (fixedInp && fixedInp.value) {
+        fixedInp.focus();
+      } else if (input && input.value) {
+        input.focus();
+      } else if (maxInp) {
+        maxInp.focus();
+      }
+    };
+    focusBatchTarget();
   };
 
   const closeBatchModal = () => {
@@ -10885,7 +11084,7 @@ function triggerFollowAccountReconnect(accountName, planName, site = '') {
     demoMessage('跟单帐号自动重连未启动：已保存资料不完整或网站不明确，请重新验证。', 'status-red');
     return;
   }
-  const origin = loginSite(login.url), key = JSON.stringify([origin,accountName]);
+  const origin = loginSite(login.url), key = JSON.stringify([normalizeSiteOrigin(login.url), accountName]);
   const now = Date.now();
   if (followReconnectInFlight.has(key)) return;
   if (followReconnectCooldown.has(key) && now - followReconnectCooldown.get(key) < 8000) return;
@@ -10899,8 +11098,8 @@ function triggerFollowAccountReconnect(accountName, planName, site = '') {
     && (!login.planName || planConfigs[login.planName] === boundPlan)
     && JSON.stringify(savedFollowLogin(accountName, planName, site)) === fingerprint;
   const visible = () => document.getElementById('follow-account-input')?.value.trim() === accountName
-    && loginSite(document.getElementById('follow-url-input')?.value) === origin;
-  const sourceKey = `${origin}\n${accountName}`;
+    && normalizeSiteOrigin(document.getElementById('follow-url-input')?.value) === normalizeSiteOrigin(origin);
+  const sourceKey = pnlAccountKey({ followUrl: login.url, followAccount: accountName }) || `${origin}\n${accountName}`;
   setAccountPnlLoggingInState(sourceKey, "logging-in");
   const statusTag = document.getElementById('follow-login-status-tag');
   if (visible() && statusTag) { statusTag.className = 'pill-badge pill-orange'; statusTag.textContent = '⏳ 正在自动重连...'; }
@@ -10931,7 +11130,7 @@ function triggerFollowAccountReconnect(accountName, planName, site = '') {
   let pending;
   try {
     pending = window.ctb988.verifyFollowLogin({username:accountName,password:login.password,pin:login.pin,url:login.url,
-      planName:login.planName || '自动重连',forceRefresh:false});
+      planName:login.planName || '自动重连',forceRefresh:false,silent:true});
   } catch (_) { fail("network_error"); return; }
   Promise.resolve(pending).then(res => {
     followReconnectInFlight.delete(key);
@@ -10939,9 +11138,14 @@ function triggerFollowAccountReconnect(accountName, planName, site = '') {
     if (!res?.ok) { fail(res?.error || res?.reason); return; }
     followWatchdogBlocked.delete(key);
     followReconnectFailStreak.delete(key);
+    if (sourceKey) {
+      loggedInFollowAccounts.add(sourceKey);
+      if (typeof rememberVerifiedFollowAccount === "function") rememberVerifiedFollowAccount(sourceKey);
+    }
+    setAccountPnlLoggingInState(sourceKey, "reading");
     if (visible() && statusTag) { statusTag.className = 'pill-badge pill-green'; statusTag.textContent = '● 在线保活中'; }
     for (const [name,cfg] of Object.entries(planConfigs)) {
-      if (cfg.followAccount === accountName && loginSite(cfg.followUrl) === origin) {
+      if (cfg.followAccount === accountName && normalizeSiteOrigin(cfg.followUrl) === normalizeSiteOrigin(origin)) {
         setPlanActionButtonsReady(name,'member',true);
         const row = [...document.querySelectorAll('#demo-plan-table tbody tr')].find(
           r => (r.querySelector('td strong')?.textContent.trim() || r.dataset.planName || '') === name
@@ -10952,6 +11156,7 @@ function triggerFollowAccountReconnect(accountName, planName, site = '') {
         }
       }
     }
+    if (typeof triggerGlobalPnlPoll === "function") void triggerGlobalPnlPoll();
     demoMessage(`[自动重接] 【✔ 跟单帐号 [${accountName}] 自动连接成功】`, 'status-green');
   }).catch(() => fail("network_error"));
 }
@@ -10974,7 +11179,7 @@ function startFollowOfflineWatchdog() {
       const cfg = planName && planConfigs[planName];
       if (!cfg || !cfg.followAccount) continue;
       const site = loginSite(cfg.followUrl || "https://www.ctb288.net");
-      const key = JSON.stringify([site, cfg.followAccount]);
+      const key = JSON.stringify([normalizeSiteOrigin(cfg.followUrl || "https://www.ctb288.net"), cfg.followAccount]);
       if (triggered.has(key) || followReconnectInFlight.has(key)) continue;
       const login = savedFollowLogin(cfg.followAccount, planName, site);
       if (!login) continue;
@@ -11285,22 +11490,23 @@ function scheduleStartupFollowPrelogin() {
     if (!window.ctb988 || typeof window.ctb988.verifyFollowLogin !== "function") return;
     const verified = loadVerifiedFollowAccounts();
     if (verified.size === 0) return;
+    startupLoginWarmupStarted = true;
     const seen = new Set();
     const entries = Object.entries(planConfigs || {});
     for (const [planName, cfg] of entries) {
       if (!cfg || !cfg.followAccount) continue;
       const username = String(cfg.followAccount).trim();
       const url = String(cfg.followUrl || "https://www.ctb288.net").trim();
-      let sourceKey = "";
-      try { sourceKey = `${new URL(url).origin}\n${username}`; } catch (_) { continue; }
-      if (!verified.has(sourceKey) || seen.has(sourceKey)) continue;
+      const sourceKey = pnlAccountKey({ followUrl: url, followAccount: username });
+      let legacyKey = "";
+      try { legacyKey = `${new URL(url).origin}\n${username}`; } catch (_) {}
+      if (!sourceKey || (!verified.has(sourceKey) && (!legacyKey || !verified.has(legacyKey))) || seen.has(sourceKey)) continue;
       if (accountFollowPnlCache.get(sourceKey)?.state === "current") continue;
       const login = typeof savedFollowLogin === "function" ? savedFollowLogin(username, planName, url) : null;
       const password = login?.password || String(cfg.followPwd || "").trim();
       const pin = login?.pin || String(cfg.followPin || "").trim();
       if (!password) continue;
       seen.add(sourceKey);
-      setAccountPnlLoggingInState(sourceKey, "logging-in");
       try {
         Promise.resolve(window.ctb988.verifyFollowLogin({
           planName,
@@ -11314,16 +11520,12 @@ function scheduleStartupFollowPrelogin() {
           if (res?.ok) {
             loggedInFollowAccounts.add(sourceKey);
             rememberVerifiedFollowAccount(sourceKey);
-            setAccountPnlLoggingInState(sourceKey, "reading");
-          } else {
-            setAccountPnlLoggingInState(sourceKey, "logged-out");
-            if (["password_incorrect", "pin_rejected", "auth_rejected"].includes(String(res?.error || ""))) {
-              loggedInFollowAccounts.delete(sourceKey);
-              forgetVerifiedFollowAccount(sourceKey);
-            }
+          } else if (["password_incorrect", "pin_rejected", "auth_rejected"].includes(String(res?.error || ""))) {
+            loggedInFollowAccounts.delete(sourceKey);
+            forgetVerifiedFollowAccount(sourceKey);
           }
-        }).catch(() => { setAccountPnlLoggingInState(sourceKey, "logged-out"); });
-      } catch (_) { setAccountPnlLoggingInState(sourceKey, "logged-out"); }
+        }).catch(() => {});
+      } catch (_) {}
     }
   }, 2500);
 }

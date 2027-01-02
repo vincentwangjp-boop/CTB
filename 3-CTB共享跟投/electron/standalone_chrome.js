@@ -200,6 +200,30 @@ function isPidAlive(pid) {
 
 function prepareCleanChromeProfile(profileDir) {
   fs.mkdirSync(profileDir, { recursive: true });
+  // 启动全新会员独立窗口前，清除上次残留的 DevToolsActivePort、缓存与本地存储（不用 --incognito 以保证 CDP Network.setCookies 生效）
+  const stalePaths = [
+    path.join(profileDir, "DevToolsActivePort"),
+    path.join(profileDir, "ShaderCache"),
+    path.join(profileDir, "GrShaderCache"),
+    path.join(profileDir, "GraphiteDawnCache"),
+    path.join(profileDir, "Default", "Cache"),
+    path.join(profileDir, "Default", "Code Cache"),
+    path.join(profileDir, "Default", "GPUCache"),
+    path.join(profileDir, "Default", "Local Storage"),
+    path.join(profileDir, "Default", "Session Storage"),
+    path.join(profileDir, "Default", "IndexedDB"),
+    path.join(profileDir, "Default", "Service Worker"),
+    path.join(profileDir, "Default", "Cookies"),
+    path.join(profileDir, "Default", "Cookies-journal"),
+    path.join(profileDir, "Default", "Network"),
+    path.join(profileDir, "Default", "Storage"),
+  ];
+  for (const stalePath of stalePaths) {
+    try {
+      fs.rmSync(stalePath, { recursive: true, force: true });
+    } catch (_) {}
+  }
+
   const defaultDir = path.join(profileDir, "Default");
   fs.mkdirSync(defaultDir, { recursive: true });
 
@@ -280,6 +304,7 @@ function loadNormalizedCdpCookies(sessionPath, targetUrl) {
   const nowSec = Date.now() / 1000;
 
   const dedup = new Map();
+  let bestJsession = null;
   const putCookie = (cdpCookie) => {
     const scopeKey = cdpCookie.domain ? `dom:${cdpCookie.domain}` : `url:${cdpCookie.url}`;
     dedup.set(`${cdpCookie.name}\n${scopeKey}\n${cdpCookie.path || "/"}`, cdpCookie);
@@ -289,7 +314,8 @@ function loadNormalizedCdpCookies(sessionPath, targetUrl) {
     try {
       const data = JSON.parse(fs.readFileSync(sessionPath, "utf8"));
       if (data && Array.isArray(data.cookies)) {
-        for (const c of data.cookies) {
+        for (let idx = 0; idx < data.cookies.length; idx++) {
+          const c = data.cookies[idx];
           if (!c || typeof c.name !== "string" || !c.name || typeof c.value !== "string") continue;
           if (typeof c.expires === "number" && c.expires > 0 && c.expires <= nowSec) continue;
           const rawDom = typeof c.domain === "string" ? c.domain.trim().toLowerCase() : "";
@@ -312,6 +338,27 @@ function loadNormalizedCdpCookies(sessionPath, targetUrl) {
             secure,
           };
 
+          if (typeof c.expires === "number" && Number.isFinite(c.expires) && c.expires > nowSec) {
+            entry.expires = c.expires;
+          }
+          if (c.sameSite === "Lax" || c.sameSite === "Strict" || (c.sameSite === "None" && secure)) {
+            entry.sameSite = c.sameSite;
+          }
+
+          // 严格按名称去重 JSESSIONID：每个目标站点只保留 1 条规范 JSESSIONID（优先精确主机 / 最新条目）
+          if (c.name.toUpperCase() === "JSESSIONID") {
+            const isExactHost = !rawDom || (bare === targetHost && !rawDom.startsWith("."));
+            const priority = isExactHost ? 2 : 1;
+            const canonicalEntry = {
+              ...entry,
+              url: `${target.origin}${cPath}`,
+            };
+            if (!bestJsession || priority >= bestJsession.priority) {
+              bestJsession = { priority, idx, cookie: canonicalEntry };
+            }
+            continue;
+          }
+
           if (rawDom.startsWith(".")) {
             entry.domain = isKnownApex ? `.${targetBase}` : rawDom;
           } else if (!rawDom || bare === targetHost) {
@@ -322,16 +369,14 @@ function loadNormalizedCdpCookies(sessionPath, targetUrl) {
             entry.domain = bare;
           }
 
-          if (typeof c.expires === "number" && Number.isFinite(c.expires) && c.expires > nowSec) {
-            entry.expires = c.expires;
-          }
-          if (c.sameSite === "Lax" || c.sameSite === "Strict" || (c.sameSite === "None" && secure)) {
-            entry.sameSite = c.sameSite;
-          }
           putCookie(entry);
         }
       }
     } catch (_) {}
+  }
+
+  if (bestJsession && bestJsession.cookie) {
+    putCookie(bestJsession.cookie);
   }
 
   // 确保中文字体语言 Cookie 始终就位
@@ -642,9 +687,22 @@ function isPageTargetsList(list) {
   });
 }
 
+function isTargetSiteUrl(urlStr, targetUrl) {
+  try {
+    const parsed = new URL(String(urlStr || ""));
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    const targetOrigin = new URL(String(targetUrl || "")).origin;
+    return sameCtbSiteOrigin(parsed.origin, targetOrigin);
+  } catch (_) {
+    return false;
+  }
+}
+
 function isLoginOrBlankUrl(urlStr) {
   const u = String(urlStr || "").toLowerCase().trim();
-  if (!u || u === "about:blank" || u.startsWith("chrome-error://")) return true;
+  // 绝不把 about:blank 弹窗/新标签页误判为登录页，避免清空整个浏览器的有效 Cookie
+  if (!u || u === "about:blank" || u.startsWith("chrome://") || u.startsWith("edge://")) return false;
+  if (u.startsWith("chrome-error://")) return true;
   if (
     u.includes("login.jsp") ||
     u.includes("_login.jsp") ||
@@ -657,7 +715,7 @@ function isLoginOrBlankUrl(urlStr) {
   // 网站踢线常直接 302 到站点根路径 /（如 https://www.ctb288.net/），无 login.jsp 字样也属于登录首页
   try {
     const parsed = new URL(u);
-    if ((parsed.pathname === "/" || parsed.pathname === "") && !parsed.search.includes("race_type")) {
+    if ((parsed.protocol === "http:" || parsed.protocol === "https:") && (parsed.pathname === "/" || parsed.pathname === "") && !parsed.search.includes("race_type")) {
       return true;
     }
   } catch (_) {}
@@ -790,6 +848,11 @@ async function probeOpenStandaloneChrome(profileDir) {
       return { open: true, port, pid, pages, meta };
     }
   }
+  // 若端口均不可达且初始进程已退出（且非刚启动 15 秒内），清理过期 meta 与 DevToolsActivePort 防止后续误判存活
+  if (meta && !isPidAlive(meta.pid) && (!meta.openedAt || Date.now() - Number(meta.openedAt) > 15000)) {
+    try { fs.rmSync(getWindowMetaPath(profileDir), { force: true }); } catch (_) {}
+    try { fs.rmSync(path.join(profileDir, "DevToolsActivePort"), { force: true }); } catch (_) {}
+  }
   return { open: false, port: 0, pid: 0, pages: [], meta };
 }
 
@@ -797,9 +860,314 @@ function isStandaloneMemberWindowAlive({ cwd, url, username, planName, profileRo
   try {
     const profileDir = getMemberProfileDir({ cwd, url, username, planName, profileRoot });
     const meta = readWindowMeta(profileDir);
-    if (meta && isPidAlive(meta.pid)) return true;
+    if (!meta) return false;
+    const dtPort = readDevToolsActivePort(profileDir);
+    const pidAlive = isPidAlive(meta.pid);
+    if (dtPort > 0) {
+      return pidAlive || (Number.isInteger(meta.port) && meta.port > 0);
+    }
+    if (pidAlive && meta.openedAt && Date.now() - Number(meta.openedAt) < 15000) {
+      return true;
+    }
   } catch (_) {}
   return false;
+}
+
+const READ_LIVE_STATE_EXPRESSION = `(() => {
+  try {
+    const visited = new Set();
+    const docs = [];
+    const walk = (win, depth) => {
+      if (!win || depth > 5) return;
+      let doc = null;
+      let href = "";
+      try {
+        doc = win.document;
+        href = String((win.location && win.location.href) || "");
+      } catch (_) {
+        return;
+      }
+      if (!doc || visited.has(doc)) return;
+      visited.add(doc);
+      docs.push({ win, doc, url: href });
+      try {
+        const frameEls = doc.querySelectorAll ? doc.querySelectorAll("frame,iframe") : [];
+        for (const el of frameEls) {
+          try {
+            if (el.contentWindow) walk(el.contentWindow, depth + 1);
+          } catch (_) {}
+        }
+      } catch (_) {}
+      try {
+        const len = win.frames ? win.frames.length : 0;
+        for (let i = 0; i < len && i < 20; i++) {
+          try {
+            walk(win.frames[i], depth + 1);
+          } catch (_) {}
+        }
+      } catch (_) {}
+    };
+    walk(window, 0);
+
+    let atLogin = false;
+    let isBusiness = false;
+    let isSiteShield = false;
+    const detectedUsernames = [];
+    const rawPnlCandidates = [];
+    const pushUnique = (arr, val) => {
+      const s = String(val || "").replace(/\\s+/g, " ").trim();
+      if (s && !arr.includes(s)) arr.push(s);
+    };
+
+    const topHref = String((window.location && window.location.href) || "");
+    const topHrefLow = topHref.toLowerCase();
+    if (topHrefLow.startsWith("chrome-error://")) {
+      return { atLogin: true, isBusiness: false, isSiteShield: false, detectedUsernames: [], rawPnlCandidates: [], href: topHref };
+    }
+    try {
+      const topParsed = new URL(topHref);
+      if ((topParsed.pathname === "/" || topParsed.pathname === "") && !topParsed.search.includes("race_type")) {
+        atLogin = true;
+      }
+    } catch (_) {}
+
+    for (const item of docs) {
+      const uLow = String(item.url || "").toLowerCase();
+      if (uLow.includes("login.jsp") || uLow.includes("_login.jsp") || uLow.includes("validate_pin") || uLow.includes("accessdenied") || uLow.includes("/logout")) {
+        atLogin = true;
+      }
+      const d = item.doc;
+      if (!d) continue;
+      const titleLow = String(d.title || "").toLowerCase().trim();
+      if (titleLow === "login" || titleLow.includes("登录") || titleLow.includes("登入")) {
+        atLogin = true;
+      }
+      if (d.querySelector && d.querySelector("#uid2, #pass2, input[name='uid2'], input[name='pass2']")) {
+        atLogin = true;
+      }
+
+      try {
+        const uEl = d.getElementById ? d.getElementById("username") : null;
+        if (uEl) {
+          pushUnique(detectedUsernames, uEl.tagName === "INPUT" ? uEl.value : (uEl.innerText || uEl.textContent));
+          isBusiness = true;
+        }
+      } catch (_) {}
+      try {
+        const h3 = d.querySelector && d.querySelector(".account_info h3");
+        if (h3) {
+          pushUnique(detectedUsernames, h3.innerText || h3.textContent);
+          isBusiness = true;
+        }
+      } catch (_) {}
+      try {
+        if (item.win && item.win.PageConfig && item.win.PageConfig.username) {
+          pushUnique(detectedUsernames, item.win.PageConfig.username);
+          isBusiness = true;
+        }
+      } catch (_) {}
+
+      try {
+        const plEl = d.getElementById ? d.getElementById("AC_PL") : null;
+        if (plEl) {
+          pushUnique(rawPnlCandidates, plEl.innerText || plEl.textContent);
+          isBusiness = true;
+        }
+      } catch (_) {}
+
+      try {
+        const bodyText = String((d.body && d.body.innerText) || "").replace(/[\\u2212\\uff0d]/g, "-").replace(/（/g, "(").replace(/）/g, ")").replace(/\\s+/g, " ").trim();
+        if (bodyText) {
+          const labelRe = /(?:\\bMy\\s*P\\s*\\/?\\s*L\\b|\\bProfit\\s*(?:\\/|&)\\s*Loss\\b|我的(?:输赢|輸贏|盈亏|盈虧))/gi;
+          let m;
+          while ((m = labelRe.exec(bodyText)) !== null) {
+            const tail = bodyText.slice(m.index + m[0].length);
+            const amt = tail.match(/^\\s*[:：]?\\s*((?:[-+]\\s*)?(?:\\(\\s*)?(?:HK\\$|HKD|HK(?=\\s|[($\\d+-])|[$¥€£])?\\s*(?:[-+]\\s*)?(?:\\(\\s*)?(?:[$¥€£]\\s*)?(?:[-+]\\s*)?(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d{1,2})?\\s*\\)?)(?=\\s|$)/i);
+            if (amt && amt[1]) {
+              pushUnique(rawPnlCandidates, amt[1]);
+              isBusiness = true;
+            }
+          }
+        }
+      } catch (_) {}
+
+      try {
+        const html = (d.documentElement && d.documentElement.innerHTML) || "";
+        const htmlLow = html.toLowerCase();
+        if (htmlLow.includes("_login.jsp") || htmlLow.includes("accessdenied")) {
+          atLogin = true;
+        }
+        if (/\\bnewBET\\b|\\bnewEAT\\b|database\\.user\\.insert|\\bMy\\s*P\\s*\\/?\\s*L\\b|id\\s*=\\s*['"]?(?:username|AC_PL)\\b|account_info|PageConfig\\.username\\s*=|new_history|playerhk/i.test(html)) {
+          isBusiness = true;
+        }
+        if (!isBusiness && !atLogin && html.length > 0 && html.length < 2500 &&
+            /try\\s+again\\s+later|_incapsula_resource|\\\/tlbcp|access\\s+denied|error\\s+1[56]/i.test(html)) {
+          isSiteShield = true;
+        }
+      } catch (_) {}
+    }
+
+    return {
+      atLogin: Boolean(atLogin && !isBusiness),
+      isBusiness,
+      isSiteShield,
+      detectedUsernames,
+      rawPnlCandidates,
+      href: topHref,
+    };
+  } catch (e) {
+    return { error: String(e && e.message || e) };
+  }
+})()`;
+
+function parseLivePnlText(rawText) {
+  const cleaned = String(rawText || "")
+    .replace(/[\u2212\uff0d]/g, "-")
+    .replace(/（/g, "(")
+    .replace(/）/g, ")")
+    .replace(/HK\$|HKD|HK(?=\s|[($\d+-])|[$¥€£]/gi, "")
+    .replace(/\s+/g, "")
+    .trim();
+  if (!cleaned) return null;
+  const amount = cleaned.match(/^((?:[-+])?(?:\()?(?:[-+])?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?\)?)$/)?.[1];
+  if (!amount || (amount.includes("(") !== amount.includes(")")) || (amount.match(/[+-]/g) || []).length > 1) {
+    return null;
+  }
+  const numeric = Number(amount.replace(/[,()+-]/g, ""));
+  if (!Number.isFinite(numeric) || !Number.isSafeInteger(Math.round(numeric * 100))) return null;
+  const value = amount.includes("-") || amount.includes("(") ? -numeric : numeric;
+  return value.toFixed(2);
+}
+
+function matchLiveUsername(detectedUsernames, expectedUsername) {
+  const expected = String(expectedUsername || "").trim();
+  if (!expected) return { hasIdentity: detectedUsernames.length > 0, matched: true };
+  if (!Array.isArray(detectedUsernames) || detectedUsernames.length === 0) {
+    return { hasIdentity: false, matched: false };
+  }
+  const escaped = expected.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const tokenRe = new RegExp(`(?:^|[^a-zA-Z0-9_.-])${escaped}(?=$|[^a-zA-Z0-9_.-])`, "i");
+  for (const item of detectedUsernames) {
+    if (tokenRe.test(String(item || ""))) {
+      return { hasIdentity: true, matched: true };
+    }
+  }
+  return { hasIdentity: true, matched: false };
+}
+
+/**
+ * 纯本机 CDP 读取桌面已打开的会员 Chrome 实时状态与盘面盈亏（零网站 HTTP 请求）：
+ * - 遍历所有目标站点页签，并递归检查同源 frame/iframe；
+ * - 校验页内用户名与目标账号匹配，防串号；
+ * - 若用户在历史页/非盘面页暂时读不到 AC_PL，返回 { ok: true, open: true, atLogin: false, pnl: null }；
+ * - 仅当所有目标站点页签都明确停在登录页时才返回 atLogin: true。
+ */
+async function readLiveStateFromOpenStandaloneChrome({
+  cwd,
+  url,
+  username,
+  planName = "方案",
+  profileRoot,
+} = {}) {
+  const profileDir = getMemberProfileDir({ cwd, url, username, planName, profileRoot });
+  const probed = await probeOpenStandaloneChrome(profileDir);
+  if (!probed.open || probed.pages.length === 0) {
+    return { ok: false, open: false, atLogin: false, pnl: null, usernameMatched: false };
+  }
+
+  const targetUrl = buildMemberTargetUrl(url);
+  const siteTabs = probed.pages.filter((p) => p && p.webSocketDebuggerUrl && isTargetSiteUrl(p.url, targetUrl));
+  if (siteTabs.length === 0) {
+    return { ok: true, open: true, atLogin: false, pnl: null, usernameMatched: false };
+  }
+
+  let inspectedTabs = 0;
+  let allAtLogin = true;
+  let anyUsernameMatched = false;
+
+  for (const tab of siteTabs) {
+    let cdp = null;
+    try {
+      cdp = await connectCdpWebSocket(tab.webSocketDebuggerUrl, 2000);
+      const evalRes = await cdp.send(
+        "Runtime.evaluate",
+        { expression: READ_LIVE_STATE_EXPRESSION, returnByValue: true },
+        2000
+      );
+      const val = evalRes && evalRes.result && evalRes.result.value;
+      if (!val || val.error) continue;
+      inspectedTabs += 1;
+
+      const tabAtLogin = Boolean(val.atLogin || (isLoginOrBlankUrl(tab.url) && !val.isBusiness));
+      if (!tabAtLogin) {
+        allAtLogin = false;
+      }
+
+      const detectedUsernames = Array.isArray(val.detectedUsernames) ? val.detectedUsernames : [];
+      const userCheck = matchLiveUsername(detectedUsernames, username);
+      if (userCheck.matched) anyUsernameMatched = true;
+      // 页内存在用户名但与当前方案账号不一致，严格跳过以防串号
+      if (userCheck.hasIdentity && !userCheck.matched) {
+        continue;
+      }
+
+      const candidates = Array.isArray(val.rawPnlCandidates) ? val.rawPnlCandidates : [];
+      const parsedSet = new Set();
+      for (const rawCandidate of candidates) {
+        const parsed = parseLivePnlText(rawCandidate);
+        if (parsed !== null) parsedSet.add(parsed);
+      }
+      if (parsedSet.size === 1 && !tabAtLogin) {
+        return {
+          ok: true,
+          open: true,
+          atLogin: false,
+          pnl: [...parsedSet][0],
+          usernameMatched: userCheck.matched,
+        };
+      }
+    } catch (_) {
+      // 忽略单个页签临时连接失败，继续检查其它目标页签
+    } finally {
+      try { cdp?.close(); } catch (_) {}
+    }
+  }
+
+  if (inspectedTabs === 0) {
+    return { ok: false, open: false, atLogin: false, pnl: null, usernameMatched: false };
+  }
+
+  if (allAtLogin) {
+    return { ok: true, open: true, atLogin: true, pnl: null, usernameMatched: false };
+  }
+
+  return { ok: true, open: true, atLogin: false, pnl: null, usernameMatched: anyUsernameMatched };
+}
+
+async function inspectTabLoginState(tab) {
+  let atLogin = isLoginOrBlankUrl(tab.url);
+  let cdp = null;
+  try {
+    cdp = await connectCdpWebSocket(tab.webSocketDebuggerUrl, 2000);
+    const evalRes = await cdp.send(
+      "Runtime.evaluate",
+      { expression: INSPECT_PAGE_STATE_EXPRESSION, returnByValue: true },
+      2000
+    );
+    const val = evalRes && evalRes.result && evalRes.result.value;
+    if (val) {
+      if (val.isBusiness) {
+        atLogin = false;
+      } else if (val.isExpired || val.chromeError) {
+        atLogin = true;
+      }
+    }
+    return { inspected: true, atLogin };
+  } catch (_) {
+    return { inspected: false, atLogin };
+  } finally {
+    try { cdp?.close(); } catch (_) {}
+  }
 }
 
 async function syncCookiesToOpenStandaloneChrome({
@@ -811,6 +1179,10 @@ async function syncCookiesToOpenStandaloneChrome({
   profileRoot,
   refreshCookiesOnly = false,
 } = {}) {
+  // 禁止后台静默倒灌覆写活窗 Cookie（防止后台滞后 Cookie 覆盖前台最新会话/WAF 导致踢窗）
+  if (refreshCookiesOnly) {
+    return { ok: true, synced: false, skipped: true, reason: "refresh_cookies_only_disabled" };
+  }
   if (!sessionPath || !fs.existsSync(sessionPath)) {
     return { ok: false, reason: "no_session_file" };
   }
@@ -826,52 +1198,46 @@ async function syncCookiesToOpenStandaloneChrome({
     return { ok: false, reason: "no_cookies" };
   }
 
-  const primaryPage = probed.pages[0];
-  if (!primaryPage.webSocketDebuggerUrl) {
-    return { ok: false, reason: "no_ws_url" };
+  // 仅检查实际属于目标站点的页签，绝不把 about:blank 弹窗/新标签当登录页
+  const siteTabs = probed.pages.filter((p) => p && p.webSocketDebuggerUrl && isTargetSiteUrl(p.url, targetUrl));
+  if (siteTabs.length === 0) {
+    return { ok: false, synced: false, reason: "no_target_site_tab" };
   }
 
+  let allAtLogin = true;
+  let inspectedCount = 0;
+  for (const tab of siteTabs) {
+    const st = await inspectTabLoginState(tab);
+    if (st.inspected) inspectedCount += 1;
+    if (!st.atLogin) {
+      allAtLogin = false;
+      break;
+    }
+  }
+  if (inspectedCount === 0) {
+    allAtLogin = siteTabs.every((t) => isLoginOrBlankUrl(t.url));
+  }
+  if (!allAtLogin) {
+    return { ok: true, synced: false, skipped: true, reason: "window_still_online" };
+  }
+
+  const primaryPage = siteTabs[0];
   let cdp = null;
   try {
     cdp = await connectCdpWebSocket(primaryPage.webSocketDebuggerUrl, 2500);
-    // 后台读盈亏/下单拿到新 Set-Cookie 时只静默更新 Cookie，不探测/不刷新，绝不打扰看盘
-    if (refreshCookiesOnly) {
-      await cdp.send("Network.setCookies", { cookies }, 2500);
-      return { ok: true, synced: true, navigatedBack: false, port: probed.port, pid: probed.pid };
-    }
-    let atLogin = isLoginOrBlankUrl(primaryPage.url);
-    if (!atLogin) {
-      try {
-        const evalRes = await cdp.send(
-          "Runtime.evaluate",
-          { expression: INSPECT_PAGE_STATE_EXPRESSION, returnByValue: true },
-          2000
-        );
-        const val = evalRes && evalRes.result && evalRes.result.value;
-        if (val && (val.isExpired || val.chromeError || val.isBlank)) {
-          atLogin = true;
-        }
-      } catch (_) {}
-    }
-
-    if (atLogin) {
+    try {
       await cdp.send("Network.clearBrowserCookies", {}, 2500);
-    } else {
-      // 非登录页同步新登录态时，先清掉目标站点冲突域名的旧 JSESSIONID（如 www. vs .apex），避免新旧并存发错证
-      try {
-        const apex = extractApexHost(targetUrl);
-        const targetHost = new URL(targetUrl).hostname.toLowerCase();
-        const delDomains = Array.from(new Set([targetHost, `.${apex}`, apex, `www.${apex}`]));
-        for (const dom of delDomains) {
-          await cdp.send("Network.deleteCookies", { name: "JSESSIONID", domain: dom, path: "/" }, 1000).catch(() => {});
-        }
-      } catch (_) {}
+    } catch (_) {
+      const apex = extractApexHost(targetUrl);
+      const targetHost = new URL(targetUrl).hostname.toLowerCase();
+      const delDomains = Array.from(new Set([targetHost, `.${apex}`, apex, `www.${apex}`]));
+      for (const dom of delDomains) {
+        await cdp.send("Network.deleteCookies", { name: "JSESSIONID", domain: dom }, 1000).catch(() => {});
+      }
     }
     await cdp.send("Network.setCookies", { cookies }, 3000);
-    if (atLogin) {
-      await cdp.send("Page.navigate", { url: targetUrl }, 5000).catch(() => {});
-    }
-    return { ok: true, synced: true, navigatedBack: atLogin, port: probed.port, pid: probed.pid };
+    await cdp.send("Page.navigate", { url: targetUrl }, 5000).catch(() => {});
+    return { ok: true, synced: true, navigatedBack: true, port: probed.port, pid: probed.pid };
   } catch (err) {
     return { ok: false, reason: err && err.message ? err.message : "cdp_sync_failed" };
   } finally {
@@ -883,8 +1249,8 @@ const lastWindowHealAt = new Map();
 const WINDOW_HEAL_COOLDOWN_MS = 20 * 1000;
 
 /**
- * 纯本机零网站负担巡查：如果桌面独立会员窗口正开着，且地址栏已退回登录页（含根路径 /），
- * 用本地已确认存活的最新通行证静默注入并自动跳回盘面页；正在正常看盘时绝不刷新、绝不打扰。
+ * 纯本机零网站负担巡查：如果桌面独立会员窗口正开着，且所有目标站点页签均已退回登录页（含内层 frame 登录页），
+ * 用本地已确认存活的最新通行证静默注入并自动跳回盘面页；正在正常看盘或仅有 about:blank 弹窗时绝不打扰。
  */
 async function healOpenStandaloneChromeIfAtLogin({
   cwd,
@@ -915,8 +1281,22 @@ async function healOpenStandaloneChromeIfAtLogin({
   if (!probed.open || probed.pages.length === 0) {
     return { ok: true, healed: false, reason: "window_not_open" };
   }
-  const primaryPage = probed.pages[0];
-  if (!isLoginOrBlankUrl(primaryPage.url)) {
+  const targetUrl = buildMemberTargetUrl(url);
+  const siteTabs = probed.pages.filter((p) => p && p.webSocketDebuggerUrl && isTargetSiteUrl(p.url, targetUrl));
+  if (siteTabs.length === 0) {
+    return { ok: true, healed: false, reason: "no_target_site_tab" };
+  }
+  let allAtLogin = true;
+  let inspectedCount = 0;
+  for (const tab of siteTabs) {
+    const st = await inspectTabLoginState(tab);
+    if (st.inspected) inspectedCount += 1;
+    if (!st.atLogin) {
+      allAtLogin = false;
+      break;
+    }
+  }
+  if (inspectedCount === 0 || !allAtLogin) {
     return { ok: true, healed: false, reason: "already_on_business_page" };
   }
   lastWindowHealAt.set(profileDir, { at: now, mtimeMs: sessionMtimeMs });
@@ -946,36 +1326,33 @@ async function pullCookiesFromOpenStandaloneChrome({
   if (!probed.open || probed.pages.length === 0) {
     return { ok: false, alive: false, reason: "window_not_open" };
   }
-  const primaryPage = probed.pages[0];
-  if (!primaryPage.webSocketDebuggerUrl) {
-    return { ok: false, alive: false, reason: "no_ws_url" };
-  }
 
   const targetUrl = buildMemberTargetUrl(url);
   const targetApex = extractApexHost(targetUrl);
   const targetHost = new URL(targetUrl).hostname.toLowerCase();
   const isKnownApex = KNOWN_CTB_APEXES.has(targetApex);
 
+  const siteTabs = probed.pages.filter((p) => p && p.webSocketDebuggerUrl && isTargetSiteUrl(p.url, targetUrl));
+  const candidateTabs = siteTabs.length > 0 ? siteTabs : probed.pages.filter((p) => p && p.webSocketDebuggerUrl);
+  if (candidateTabs.length === 0) {
+    return { ok: false, alive: false, reason: "no_ws_url" };
+  }
+
+  let liveTab = null;
+  for (const tab of candidateTabs) {
+    const st = await inspectTabLoginState(tab);
+    if (st.inspected && !st.atLogin) {
+      liveTab = tab;
+      break;
+    }
+  }
+  if (!liveTab) {
+    return { ok: false, alive: false, reason: "window_at_login" };
+  }
+
   let cdp = null;
   try {
-    cdp = await connectCdpWebSocket(primaryPage.webSocketDebuggerUrl, 2500);
-    let atLogin = isLoginOrBlankUrl(primaryPage.url);
-    if (!atLogin) {
-      try {
-        const evalRes = await cdp.send(
-          "Runtime.evaluate",
-          { expression: INSPECT_PAGE_STATE_EXPRESSION, returnByValue: true },
-          2000
-        );
-        const val = evalRes && evalRes.result && evalRes.result.value;
-        if (!val || val.isExpired || val.chromeError || val.isBlank || val.isSiteShield) {
-          atLogin = true;
-        }
-      } catch (_) {}
-    }
-    if (atLogin) {
-      return { ok: false, alive: false, reason: "window_at_login" };
-    }
+    cdp = await connectCdpWebSocket(liveTab.webSocketDebuggerUrl, 2500);
     const ckRes = await cdp.send("Network.getCookies", { urls: [targetUrl, `${new URL(targetUrl).origin}/`] }, 2500);
     const rawCookies = Array.isArray(ckRes?.cookies) ? ckRes.cookies : [];
     const matched = rawCookies.filter((c) => {
@@ -1006,19 +1383,30 @@ async function pullCookiesFromOpenStandaloneChrome({
       const cBare = cDomLower.replace(/^\.+/, "");
       const cPath = typeof c.path === "string" && c.path ? c.path : "/";
       const nextExp = typeof c.expires === "number" && Number.isFinite(c.expires) && c.expires > 0 ? c.expires : -1;
-      const existing = state.cookies.find((ec) => {
-        if (!ec || ec.name !== c.name) return false;
+      const matchedIndices = [];
+      for (let i = 0; i < state.cookies.length; i++) {
+        const ec = state.cookies[i];
+        if (!ec || ec.name !== c.name) continue;
         const ePath = typeof ec.path === "string" && ec.path ? ec.path : "/";
-        if (ePath !== cPath) return false;
+        if (ePath !== cPath) continue;
         const eDom = String(ec.domain || "").toLowerCase();
         const eBare = eDom.replace(/^\.+/, "");
-        if (eDom === cDomLower || eBare === cBare) return true;
-        if (isKnownApex && (eBare === targetApex || eBare === `www.${targetApex}`) && (cBare === targetApex || cBare === `www.${targetApex}`)) return true;
-        return false;
-      });
-      if (existing) {
+        if (
+          eDom === cDomLower ||
+          eBare === cBare ||
+          (isKnownApex && (eBare === targetApex || eBare === `www.${targetApex}`) && (cBare === targetApex || cBare === `www.${targetApex}`))
+        ) {
+          matchedIndices.push(i);
+        }
+      }
+      if (matchedIndices.length > 0) {
+        const existing = state.cookies[matchedIndices[0]];
         if (existing.value !== c.value) { existing.value = c.value; updated = true; }
         if (nextExp > 0 && existing.expires !== nextExp) { existing.expires = nextExp; updated = true; }
+        for (let j = matchedIndices.length - 1; j >= 1; j--) {
+          state.cookies.splice(matchedIndices[j], 1);
+          updated = true;
+        }
       } else {
         state.cookies.push({
           name: c.name,
@@ -1106,29 +1494,26 @@ async function _doOpenStandaloneMemberChrome({
   // 1. 先探测同账号独立 Chrome 是否已打开（即使主软件重启过也能跨进程精准认领，绝不双开）
   const existing = await probeOpenStandaloneChrome(profileDir);
   if (existing.open && existing.pages.length > 0) {
-    const primary = existing.pages[0];
-    if (primary.webSocketDebuggerUrl) {
+    const siteTabs = existing.pages.filter((p) => p && p.webSocketDebuggerUrl && isTargetSiteUrl(p.url, targetUrl));
+    const primary = siteTabs[0] || existing.pages[0];
+    if (primary && primary.webSocketDebuggerUrl) {
       let cdp = null;
       try {
-        cdp = await connectCdpWebSocket(primary.webSocketDebuggerUrl, 2000);
-        // 若窗口当前停在登录页/空白页且本地已有最新有效会话，顺手注入 Cookie 并直达香港会员主页
         const cookies = loadNormalizedCdpCookies(sessionPath, targetUrl);
         const hasSessionCookie = cookies.some((c) => c.name === "JSESSIONID");
-        let stuckAtLogin = isLoginOrBlankUrl(primary.url);
-        if (!stuckAtLogin && hasSessionCookie) {
-          try {
-            const evalRes = await cdp.send(
-              "Runtime.evaluate",
-              { expression: INSPECT_PAGE_STATE_EXPRESSION, returnByValue: true },
-              1800
-            );
-            const stateVal = evalRes && evalRes.result && evalRes.result.value;
-            if (stateVal && (stateVal.isExpired || stateVal.chromeError || stateVal.isBlank)) {
-              stuckAtLogin = true;
+        let allAtLogin = false;
+        if (siteTabs.length > 0 && hasSessionCookie) {
+          allAtLogin = true;
+          for (const tab of siteTabs) {
+            const st = await inspectTabLoginState(tab);
+            if (!st.atLogin) {
+              allAtLogin = false;
+              break;
             }
-          } catch (_) {}
+          }
         }
-        if (stuckAtLogin && hasSessionCookie) {
+        cdp = await connectCdpWebSocket(primary.webSocketDebuggerUrl, 2000);
+        if (allAtLogin && hasSessionCookie) {
           await cdp.send("Network.clearBrowserCookies", {}, 2500).catch(() => {});
           await cdp.send("Network.setCookies", { cookies }, 3000).catch(() => {});
           await cdp.send("Page.navigate", { url: targetUrl }, 5000).catch(() => {});
@@ -1183,7 +1568,7 @@ async function _doOpenStandaloneMemberChrome({
     posArg = `--window-position=${40 + slot * 50},${40 + slot * 40}`;
   }
 
-  const sessionUa = readStandaloneUserAgent(sessionPath, targetUrl);
+  // 不传 --user-agent 覆写，让原生 Chrome 自身 UA 与 sec-ch-ua / navigator.userAgentData 完全一致
   const chromeArgs = [
     `--user-data-dir=${profileDir}`,
     "--remote-debugging-address=127.0.0.1",
@@ -1204,7 +1589,6 @@ async function _doOpenStandaloneMemberChrome({
     "--no-pings",
     "--disable-gpu",
     "--lang=zh-CN",
-    ...(sessionUa ? [`--user-agent=${sessionUa}`] : []),
     "--new-window",
     posArg,
     "--window-size=1060,800",
@@ -1393,6 +1777,369 @@ async function _doOpenStandaloneMemberChrome({
   };
 }
 
+function normalizeFeedDate(rawDate) {
+  const s = String(rawDate || "").trim();
+  const dmy = /^(\d{2})-(\d{2})-(\d{4})$/.exec(s);
+  if (dmy) return `${dmy[3]}-${dmy[2]}-${dmy[1]}`;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  return "";
+}
+
+function parseStakeCents(raw) {
+  const s = String(raw || "").trim().replace(/,/g, "");
+  if (!/^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(s)) return null;
+  const [whole, frac = ""] = s.split(".");
+  const n = Number(whole) * 100 + Number(frac.padEnd(2, "0"));
+  return Number.isSafeInteger(n) ? n : null;
+}
+
+function parseFeedHorses(raw, isPair) {
+  const nums = String(raw || "").match(/\d+/g);
+  if (!nums) return null;
+  const vals = nums.map(Number);
+  if (vals.some((n) => !Number.isSafeInteger(n) || n <= 0 || n > 9999)) return null;
+  if (isPair) {
+    if (vals.length !== 2 || vals[0] === vals[1]) return null;
+    vals.sort((a, b) => a - b);
+    return vals;
+  }
+  if (vals.length !== 1) return null;
+  return vals;
+}
+
+/**
+ * 解析会员窗口实时 DOM 里的 TRANS_DATA（0 次网站 HTTP 请求），
+ * 返回与 OwnAccountDisplay.update() 兼容的 snapshot（含实投与等待吃单）。
+ */
+function parseLiveTransData(rawText, { origin, account, raceDate, raceType, venue, observedAt = Date.now() } = {}) {
+  const day = normalizeFeedDate(raceDate);
+  const rType = String(raceType || "").trim();
+  if (!origin || !account || !day || !rType || !venue) return null;
+  const text = String(rawText || "").trim();
+  if (!text || text.includes("\ufffd")) return null;
+  const tokens = [];
+  const tokRe = /\[([^\[\]]*)\]/g;
+  let tm;
+  while ((tm = tokRe.exec(text)) !== null) tokens.push(tm[1]);
+  if (tokens.length === 0 || !/^V#[1-9]\d*#0$/.test(tokens[0])) return null;
+
+  let race = null;
+  let ended = true;
+  let waiting = false;
+  const waitingRows = [];
+  const pendingWp = [];
+  const pendingQ = [];
+  const seenKeys = new Set();
+  const seenRaces = new Set();
+  const matchedTotals = new Map();
+
+  for (let i = 1; i < tokens.length; i++) {
+    const f = tokens[i].split("#");
+    const kind = f[0];
+    if (kind === "S" && f.length === 2) {
+      if (!ended || pendingWp.length || pendingQ.length) return null;
+      const rNum = String(f[1] || "").replace(/^0+/, "") || "0";
+      if (!/^[1-9]\d{0,3}$/.test(rNum) || seenRaces.has(rNum)) return null;
+      seenRaces.add(rNum);
+      race = rNum;
+      ended = false;
+      waiting = false;
+    } else if (kind === "E" && f.length === 2) {
+      if (ended || pendingWp.length || pendingQ.length || f[1] !== race) return null;
+      ended = true;
+    } else if (race === null || ended) {
+      return null;
+    } else if (kind === "U" && f.length === 2 && f[1] === race) {
+      if (waiting) return null;
+      waiting = true;
+    } else if (kind === "D") {
+      const pairM = f.length === 9 && /^mr\('(\d+),3,\d+,([\d-]+),(\d+[HS]),(\d+)'\)$/.exec(f[2] || "");
+      if (pairM) {
+        if (!waiting || f[1] !== "E" || normalizeFeedDate(pairM[2]) !== day || pairM[3] !== rType || pairM[4] !== race || f[3] !== race) return null;
+        const rawPlay = String(f[4] || "").toUpperCase();
+        if (!["Q", "QP", "PQ", "FC", "PFT"].includes(rawPlay)) return null;
+        const horses = parseFeedHorses(f[5], true);
+        const cents = parseStakeCents(f[6]);
+        if (!horses || cents === null || seenKeys.has(f[2])) return null;
+        seenKeys.add(f[2]);
+        if (cents > 0) {
+          pendingQ.push({
+            raceDate: day, raceType: rType, venue, race, horses,
+            play: rawPlay === "Q" || rawPlay === "FC" ? "Q" : "QP",
+            side: "EAT",
+            waitingStake: `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`,
+            ticketKey: `DEmr('${pairM[1]}_3__${pairM[2]}_${rType}_${race}')`,
+          });
+        }
+        continue;
+      }
+      const wpM = f.length === 10 && /^mr\('(\d+),2,,([\d-]+),(\d+[HS]),(\d+)'\)$/.exec(f[2] || "");
+      if (!waiting || !wpM || f[1] !== "E" || normalizeFeedDate(wpM[2]) !== day || wpM[3] !== rType || wpM[4] !== race || f[3] !== race || f[9] !== "0") return null;
+      const horses = parseFeedHorses(f[4], false);
+      if (!horses || seenKeys.has(f[2])) return null;
+      seenKeys.add(f[2]);
+      for (const [play, rawAmt] of [["W", f[5]], ["P", f[6]]]) {
+        const cents = parseStakeCents(rawAmt);
+        if (cents === null) return null;
+        if (cents > 0) {
+          pendingWp.push({
+            raceDate: day, raceType: rType, venue, race, horses, play, side: "EAT",
+            waitingStake: `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`,
+            ticketKey: `DEmr('${wpM[1]}_2__${wpM[2]}_${rType}_${race}')`,
+          });
+        }
+      }
+    } else if (kind === "DA") {
+      const mWp = f.length === 4 && /^mr\('(\d+),5,(\d+[HS]),([\d-]+),(\d+[HS]),(\d+)'\)$/.exec(f[1] || "");
+      const mQ = f.length === 4 && /^mr\('(\d+),6,(\d+[HS]),([\d-]+),(\d+[HS]),(\d+)'\)$/.exec(f[1] || "");
+      const m = mWp || mQ;
+      if (!waiting || !m || m[1] !== race || m[5] !== race || m[2] !== rType || m[4] !== rType || normalizeFeedDate(m[3]) !== day) return null;
+      if (mWp) {
+        if (!pendingWp.length) return null;
+        waitingRows.push(...pendingWp);
+        pendingWp.length = 0;
+      } else {
+        if (!pendingQ.length) return null;
+        waitingRows.push(...pendingQ);
+        pendingQ.length = 0;
+      }
+    } else {
+      if (waiting) return null;
+      if (["W", "P", "WP"].includes(kind) && f.length === 9 && ["B", "E"].includes(f[1]) && f[2] === race && ["0", "1"].includes(f[8])) {
+        const horses = parseFeedHorses(f[3], false);
+        const wCents = parseStakeCents(f[4]);
+        const pCents = parseStakeCents(f[5]);
+        if (!horses || wCents === null || pCents === null) return null;
+        const side = f[1] === "E" ? "EAT" : "BET";
+        const suffix = f[8] === "1" ? "走地" : "";
+        if (wCents > 0) {
+          const k = JSON.stringify([day, venue, rType, race, horses, `W${suffix}`, side]);
+          matchedTotals.set(k, (matchedTotals.get(k) || 0) + wCents);
+        }
+        if (pCents > 0) {
+          const k = JSON.stringify([day, venue, rType, race, horses, `P${suffix}`, side]);
+          matchedTotals.set(k, (matchedTotals.get(k) || 0) + pCents);
+        }
+      } else if (["Q", "QP", "FC", "PFT"].includes(kind) && f.length === 7 && ["B", "E"].includes(f[1]) && f[2] === race) {
+        const horses = parseFeedHorses(f[3], true);
+        const qCents = parseStakeCents(f[4]);
+        if (!horses || qCents === null) return null;
+        if (qCents > 0) {
+          const side = f[1] === "E" ? "EAT" : "BET";
+          const play = kind === "Q" || kind === "FC" ? "Q" : "QP";
+          const k = JSON.stringify([day, venue, rType, race, horses, play, side]);
+          matchedTotals.set(k, (matchedTotals.get(k) || 0) + qCents);
+        }
+      }
+    }
+  }
+  if (!ended || pendingWp.length || pendingQ.length) return null;
+
+  const matchedRows = [];
+  for (const [k, cents] of matchedTotals.entries()) {
+    const [rDate, vName, rt, rNum, horses, play, side] = JSON.parse(k);
+    matchedRows.push({
+      section: "unsettled",
+      raceDate: rDate,
+      raceType: rt,
+      venue: vName,
+      race: rNum,
+      horses,
+      play,
+      side,
+      matchedStake: `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`,
+    });
+  }
+
+  return {
+    source: "own-unsettled",
+    origin,
+    account,
+    observedAt,
+    readComplete: true,
+    truncated: false,
+    warnings: [],
+    unrecognized: [],
+    partialMarket: { raceDate: day, raceType: rType, venue },
+    rows: matchedRows,
+    waitingSnapshot: {
+      source: "own-working-eat",
+      origin,
+      account,
+      observedAt,
+      readComplete: true,
+      truncated: false,
+      warnings: [],
+      unrecognized: [],
+      coverage: { raceDate: day, raceType: rType, venue, plays: ["W", "P", "Q", "QP"] },
+      rows: waitingRows,
+    },
+  };
+}
+
+function extractMarketParamsFromUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || ""));
+    const raceType = String(u.searchParams.get("race_type") || "").trim();
+    const raceDate = normalizeFeedDate(u.searchParams.get("race_date") || "");
+    return { raceType, raceDate };
+  } catch (_) {
+    return { raceType: "", raceDate: "" };
+  }
+}
+
+function feedMatchesRequestedMarket(feedEntry, expectedDate, expectedType) {
+  const candidates = [feedEntry?.url, feedEntry?.parentUrl, feedEntry?.topUrl, feedEntry?.tabUrl];
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    const params = extractMarketParamsFromUrl(candidate);
+    if (params.raceType || params.raceDate) {
+      return params.raceType === expectedType && params.raceDate === expectedDate;
+    }
+  }
+  return false;
+}
+
+const READ_LIVE_TRANS_DATA_EXPRESSION = `(() => {
+  try {
+    const visited = new Set();
+    const docs = [];
+    const topUrl = String((window.location && window.location.href) || "");
+    const walk = (win, depth) => {
+      if (!win || depth > 5) return;
+      let doc = null;
+      let docUrl = "";
+      let parentUrl = "";
+      try {
+        doc = win.document;
+        docUrl = String((win.location && win.location.href) || (doc && doc.URL) || "");
+      } catch (_) { return; }
+      try {
+        parentUrl = String((win.parent && win.parent.location && win.parent.location.href) || "");
+      } catch (_) {}
+      if (!doc || visited.has(doc)) return;
+      visited.add(doc);
+      docs.push({ win, doc, url: docUrl, parentUrl });
+      try {
+        for (const el of (doc.querySelectorAll ? doc.querySelectorAll("frame,iframe") : [])) {
+          try { if (el.contentWindow) walk(el.contentWindow, depth + 1); } catch (_) {}
+        }
+      } catch (_) {}
+      try {
+        const len = win.frames ? win.frames.length : 0;
+        for (let i = 0; i < len && i < 20; i++) {
+          try { walk(win.frames[i], depth + 1); } catch (_) {}
+        }
+      } catch (_) {}
+    };
+    walk(window, 0);
+    const detectedUsernames = [];
+    const feeds = [];
+    for (const item of docs) {
+      const d = item.doc;
+      try {
+        const uEl = d.getElementById ? d.getElementById("username") : null;
+        if (uEl) {
+          const uv = String(uEl.tagName === "INPUT" ? uEl.value : (uEl.innerText || uEl.textContent || "")).trim();
+          if (uv && !detectedUsernames.includes(uv)) detectedUsernames.push(uv);
+        }
+      } catch (_) {}
+      try {
+        const td = d.getElementById ? d.getElementById("TRANS_DATA") : null;
+        if (td) {
+          const txt = String(td.innerText || td.textContent || "").trim();
+          if (txt.startsWith("[V#")) {
+            feeds.push({ text: txt, url: item.url, parentUrl: item.parentUrl, topUrl });
+          }
+        }
+      } catch (_) {}
+    }
+    return { detectedUsernames, feeds };
+  } catch (e) {
+    return { error: String(e && e.message || e) };
+  }
+})()`;
+
+/**
+ * 纯本机 CDP 从已打开的会员窗口直读 TRANS_DATA（0 次网站 HTTP 请求），
+ * 严格校验 #TRANS_DATA 所在 document/frame URL 的 race_type 与 race_date 与入参一致，
+ * 若窗口未开、市场/日期不匹配或页面未挂载对应市场的 TRANS_DATA，返回 { ok: false } 交由调用方无缝回退原通道。
+ */
+async function readLiveTransactionsFromOpenStandaloneChrome({
+  cwd,
+  url,
+  username,
+  planName = "方案",
+  market,
+  profileRoot,
+} = {}) {
+  if (!market || !market.raceDate || !market.raceType || !market.venue) {
+    return { ok: false, reason: "invalid_market" };
+  }
+  const expectedDate = normalizeFeedDate(market.raceDate);
+  const expectedType = String(market.raceType || "").trim();
+  if (!expectedDate || !expectedType) {
+    return { ok: false, reason: "invalid_market" };
+  }
+  const profileDir = getMemberProfileDir({ cwd, url, username, planName, profileRoot });
+  const probed = await probeOpenStandaloneChrome(profileDir);
+  if (!probed.open || probed.pages.length === 0) {
+    return { ok: false, open: false, reason: "window_not_open" };
+  }
+  const targetUrl = buildMemberTargetUrl(url);
+  const origin = new URL(targetUrl).origin;
+  const siteTabs = probed.pages.filter((p) => p && p.webSocketDebuggerUrl && isTargetSiteUrl(p.url, targetUrl));
+  let sawAnyFeed = false;
+  let sawMarketMismatch = false;
+  for (const tab of siteTabs) {
+    let cdp = null;
+    try {
+      cdp = await connectCdpWebSocket(tab.webSocketDebuggerUrl, 2000);
+      const evalRes = await cdp.send(
+        "Runtime.evaluate",
+        { expression: READ_LIVE_TRANS_DATA_EXPRESSION, returnByValue: true },
+        2000
+      );
+      const val = evalRes && evalRes.result && evalRes.result.value;
+      if (!val || val.error) continue;
+      const userCheck = matchLiveUsername(val.detectedUsernames || [], username);
+      if (userCheck.hasIdentity && !userCheck.matched) continue;
+      for (const feedItem of (val.feeds || [])) {
+        sawAnyFeed = true;
+        const feedObj = typeof feedItem === "string"
+          ? { text: feedItem, url: "", parentUrl: "", topUrl: "", tabUrl: tab.url }
+          : { ...feedItem, tabUrl: tab.url };
+        if (!feedMatchesRequestedMarket(feedObj, expectedDate, expectedType)) {
+          sawMarketMismatch = true;
+          continue;
+        }
+        const snapshot = parseLiveTransData(feedObj.text, {
+          origin,
+          account: username,
+          raceDate: expectedDate,
+          raceType: expectedType,
+          venue: market.venue,
+        });
+        if (snapshot) {
+          return {
+            ok: true,
+            fromWindow: true,
+            partialMarket: snapshot.partialMarket,
+            snapshot,
+          };
+        }
+      }
+    } catch (_) {
+    } finally {
+      try { cdp?.close(); } catch (_) {}
+    }
+  }
+  if (sawAnyFeed && sawMarketMismatch) {
+    return { ok: false, open: true, reason: "market_mismatch" };
+  }
+  return { ok: false, open: true, reason: "no_matching_feed_in_window" };
+}
+
 module.exports = {
   findNativeChromeExecutable,
   getMemberProfileDir,
@@ -1402,7 +2149,11 @@ module.exports = {
   syncCookiesToOpenStandaloneChrome,
   healOpenStandaloneChromeIfAtLogin,
   pullCookiesFromOpenStandaloneChrome,
+  readLiveStateFromOpenStandaloneChrome,
+  readLiveTransactionsFromOpenStandaloneChrome,
+  parseLiveTransData,
   isStandaloneMemberWindowAlive,
   probeOpenStandaloneChrome,
   isLoginOrBlankUrl,
+  isTargetSiteUrl,
 };

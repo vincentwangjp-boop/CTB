@@ -104,17 +104,31 @@ function mergeSetCookiesIntoState(state, setCookies, targetUrl, nowMs = Date.now
     const isKnownApex = targetApex === "ctbwp.com" || targetApex === "ctb988.com" || targetApex === "ctb288.net";
     const cDomainLower = String(cDomain || "").toLowerCase();
     const cDomainBare = cDomainLower.replace(/^\.+/, "");
-    const existing = state.cookies.find((c) => {
-      if (!c || c.name !== cName) return false;
-      const ePath = typeof c.path === "string" && c.path ? c.path : "/";
-      if (ePath !== cPath) return false;
+    const cNameIsJsession = cName.toUpperCase() === "JSESSIONID";
+    const matches = [];
+    for (let i = 0; i < state.cookies.length; i++) {
+      const c = state.cookies[i];
+      if (!c) continue;
+      if (cNameIsJsession) {
+        if (String(c.name || "").toUpperCase() !== "JSESSIONID") continue;
+      } else {
+        if (c.name !== cName) continue;
+        const ePath = typeof c.path === "string" && c.path ? c.path : "/";
+        if (ePath !== cPath) continue;
+      }
       const eDom = String(c.domain || "").toLowerCase();
       const eBare = eDom.replace(/^\.+/, "");
-      if (eDom === cDomainLower || eBare === cDomainBare) return true;
-      if (isKnownApex && (eBare === targetApex || eBare === `www.${targetApex}`) && (cDomainBare === targetApex || cDomainBare === `www.${targetApex}`)) return true;
-      return false;
-    });
-    if (existing) {
+      if (eDom === cDomainLower || eBare === cDomainBare
+        || (isKnownApex && (eBare === targetApex || eBare === `www.${targetApex}`) && (cDomainBare === targetApex || cDomainBare === `www.${targetApex}`))) {
+        matches.push(i);
+      }
+    }
+    if (matches.length > 0) {
+      const existing = state.cookies[matches[0]];
+      if (cNameIsJsession) {
+        if (existing.name !== cName) { existing.name = cName; changed = true; }
+        if (existing.path !== cPath) { existing.path = cPath; changed = true; }
+      }
       if (existing.value !== cVal) {
         existing.value = cVal;
         changed = true;
@@ -126,6 +140,12 @@ function mergeSetCookiesIntoState(state, setCookies, targetUrl, nowMs = Date.now
       if (hasSecure && !existing.secure) { existing.secure = true; changed = true; }
       if (hasHttpOnly && !existing.httpOnly) { existing.httpOnly = true; changed = true; }
       if (sameSiteVal && existing.sameSite !== sameSiteVal) { existing.sameSite = sameSiteVal; changed = true; }
+      if (matches.length > 1) {
+        for (let k = matches.length - 1; k >= 1; k--) {
+          state.cookies.splice(matches[k], 1);
+        }
+        changed = true;
+      }
     } else {
       state.cookies.push({
         name: cName,
@@ -172,7 +192,23 @@ function extractCookieHeaderFromStorageState(sessionFilePath, targetUrl) {
       return false;
     });
     const byName = new Map();
-    for (const c of matched) byName.set(c.name, c.value);
+    let bestJsession = null;
+    for (const c of matched) {
+      if (String(c.name || "").toUpperCase() === "JSESSIONID") {
+        const dom = typeof c.domain === "string" ? c.domain.trim().toLowerCase() : "";
+        const bare = dom.replace(/^\.+/, "");
+        const isExactHost = !target || (!dom || (bare === targetHost && !dom.startsWith(".")));
+        const priority = isExactHost ? 2 : 1;
+        if (!bestJsession || priority >= bestJsession.priority) {
+          bestJsession = { priority, name: c.name, value: c.value };
+        }
+        continue;
+      }
+      byName.set(c.name, c.value);
+    }
+    if (bestJsession) {
+      byName.set(bestJsession.name, bestJsession.value);
+    }
     return Array.from(byName.entries()).map(([k, v]) => `${k}=${v}`).join("; ");
   } catch (_) {
     return "";

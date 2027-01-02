@@ -35,7 +35,25 @@
           const total=(actual.get(k)||0)+n;if(!Number.isSafeInteger(total))return false;actual.set(k,total);
         }
         const current=old?{...old,queues:old.queues?new Map(old.queues):undefined,failedScopes:new Map(old.failedScopes||[])}:{};
-        if(!old?.actual||snapshot.observedAt>old.observedAt){
+        const pm=snapshot.partialMarket;
+        if(pm){
+          const pType=Rules.marketType(pm.raceType),pVenue=Rules.venueKey(pm.venue,pType),pDate=day(pm.raceDate);
+          if(!pType||!pVenue)return false;
+          const pScope=JSON.stringify([pDate,pType,pVenue]);
+          if(!old?.actual||snapshot.observedAt>=old.observedAt){
+            const merged=old?.actual?new Map(old.actual):new Map();
+            for(const k of merged.keys()){
+              const parts=JSON.parse(k);
+              if(parts[0]===pDate&&parts[1]===pType&&parts[2]===pVenue)merged.delete(k);
+            }
+            for(const [k,v] of actual.entries()){
+              const parts=JSON.parse(k);
+              if(parts[0]===pDate&&parts[1]===pType&&parts[2]===pVenue)merged.set(k,v);
+            }
+            current.actual=merged;current.observedAt=Math.max(old?.observedAt||0,snapshot.observedAt);
+            if(current.failedScopes)current.failedScopes.delete(pScope);
+          }
+        }else if(!old?.actual||snapshot.observedAt>old.observedAt){
           current.actual=actual;current.observedAt=snapshot.observedAt;
           if(current.failedScopes)current.failedScopes.clear();
         }
